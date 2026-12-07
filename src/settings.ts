@@ -1,3 +1,4 @@
+import './configuration-ui.ts';
 import { settingsPort } from './extension-messages.ts';
 import { subscriptionSettings } from './subscription-settings.ts';
 import { connect } from './ui.ts';

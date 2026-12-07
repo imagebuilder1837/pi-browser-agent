@@ -5,29 +5,77 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pi Browser Agent</title>
   <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="configuration.css">
   <script type="module" src="settings.js"></script>
 </head>
 <body>
   <main>
     <h1 data-text="settings">Settings</h1>
-    <section id="subscription-settings" aria-labelledby="subscription-title">
-      <h2 id="subscription-title" data-subscription-text="title">ChatGPT subscription</h2>
-      <p id="status" role="status"></p>
-      <p id="account" hidden></p>
-      <p id="detail" role="status"></p>
-      <div class="actions">
-        <button id="sign-in" hidden>Continue with ChatGPT</button>
-        <button id="enable-usage" data-subscription-text="enableUsage" hidden>Enable subscription usage</button>
-        <button id="switch-account" data-subscription-text="switchAccount" hidden>Use a different account</button>
-        <button id="cancel" data-subscription-text="cancel" hidden>Cancel authorization</button>
-        <button id="models" data-subscription-text="loadModels" hidden>Load models</button>
-        <button id="sign-out" hidden>Sign out</button>
-        <button id="confirm-authorization-closed" data-subscription-text="confirmClosed" hidden>I closed the previous sign-in tab</button>
-      </div>
-      <p id="sign-out-local" role="status"></p>
-      <p id="sign-out-remote" role="status"></p>
-      <a id="disconnect" data-subscription-text="disconnect" target="_blank" rel="noopener noreferrer" hidden
-        href="https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites#h_disconnect-an-app-or-site">Disconnect the app in ChatGPT</a>
+    <nav class="actions">
+      <button type="button" data-settings-section="general" data-config-text="general">General</button>
+      <button type="button" data-settings-section="model-services" data-config-text="modelServices">Model services</button>
+      <button type="button" data-settings-section="import-export" data-config-text="importExport">Import and export</button>
+    </nav>
+    <section id="general">
+      <h2 data-config-text="general">General</h2>
+      <fieldset id="general-fields" disabled>
+        <label><input id="swap-keys" type="checkbox"> <span data-config-text="swapKeys">Use Enter for Follow-up and Alt+Enter for Steering during a Run</span></label>
+        <button id="save-general" data-config-text="save">Save</button>
+      </fieldset>
+      <p id="general-result" role="status"></p>
+    </section>
+    <section id="model-services">
+      <h2 data-config-text="modelServices">Model services</h2>
+      <section id="subscription-settings" aria-labelledby="subscription-title">
+        <h3 id="subscription-title" data-subscription-text="title">ChatGPT subscription</h3>
+        <p id="status" role="status"></p>
+        <p id="account" hidden></p>
+        <p id="detail" role="status"></p>
+        <div class="actions">
+          <button id="sign-in" hidden>Continue with ChatGPT</button>
+          <button id="enable-usage" data-subscription-text="enableUsage" hidden>Enable subscription usage</button>
+          <button id="switch-account" data-subscription-text="switchAccount" hidden>Use a different account</button>
+          <button id="cancel" data-subscription-text="cancel" hidden>Cancel authorization</button>
+          <button id="models" data-subscription-text="loadModels" hidden>Load models</button>
+          <button id="sign-out" hidden>Sign out</button>
+          <button id="confirm-authorization-closed" data-subscription-text="confirmClosed" hidden>I closed the previous sign-in tab</button>
+        </div>
+        <p id="sign-out-local" role="status"></p>
+        <p id="sign-out-remote" role="status"></p>
+        <a id="disconnect" data-subscription-text="disconnect" target="_blank" rel="noopener noreferrer" hidden
+          href="https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites#h_disconnect-an-app-or-site">Disconnect the app in ChatGPT</a>
+      </section>
+      <details>
+        <summary data-config-text="subscriptionOverrides">Subscription model preferences</summary>
+        <form id="subscription-overrides"></form>
+        <p id="overrides-result" role="status"></p>
+      </details>
+      <h3 data-config-text="providers">Custom Providers</h3>
+      <fieldset id="provider-picker" disabled>
+        <label for="provider-select" data-config-text="provider">Provider</label>
+        <div class="actions">
+          <select id="provider-select"></select>
+          <button id="add-provider" data-config-text="addProvider">Add Provider</button>
+        </div>
+      </fieldset>
+      <form id="provider-edit"></form>
+      <p id="provider-result" role="status"></p>
+    </section>
+    <section id="import-export">
+      <h2 data-config-text="importExport">Import and export</h2>
+      <fieldset id="transfer-fields" disabled>
+        <label for="import-file" data-config-text="configurationFile">Configuration JSON file</label>
+        <div class="actions">
+          <input id="import-file" type="file" accept=".json,application/json">
+          <button id="load-configuration" data-config-text="importConfiguration">Import configuration</button>
+        </div>
+        <div class="actions">
+          <button id="export-share" data-config-text="exportConfiguration">Export configuration</button>
+          <button id="export-backup" data-config-text="exportWithKeys">Export configuration (with API Keys)</button>
+        </div>
+        <p data-config-text="backupWarning">Treat backups with plaintext API Keys like passwords. ChatGPT sign-in credentials stay in this browser.</p>
+      </fieldset>
+      <div id="transfer-result" role="status"></div>
     </section>
   </main>
 </body>

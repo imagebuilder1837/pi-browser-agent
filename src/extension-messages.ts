@@ -1,4 +1,5 @@
 import type { AuthorizationTabRequest } from './authorization-tab.ts';
+import type { ModelChoice } from './model-options.ts';
 import type { PanelReply, SessionView } from './sessions.ts';
 export type { PanelCommand } from './sessions.ts';
 import type { SubscriptionView } from './subscription.ts';
@@ -9,7 +10,8 @@ export type ServiceWorkerCommand = { kind: 'ensure-offscreen' | 'close-orphaned-
 export type SettingsCommand = { kind: 'sign-in' | 'enable-usage' | 'switch-account' | 'cancel-sign-in' |
   'confirm-authorization-closed' | 'load-models' | 'sign-out' };
 export interface Snapshot { subscription: SubscriptionView }
-export type PanelMessage = ({ kind: 'snapshot'; sessions: SessionView[] } & Snapshot) | PanelReply;
+export type PanelMessage = ({ kind: 'snapshot'; sessions: SessionView[]; modelOptions: ModelChoice[];
+  swapSteeringAndFollowUp: boolean } & Snapshot) | PanelReply;
 export const browserToolPort = 'browser-tool';
 export const settingsPort = 'settings';
 export const panelPort = 'side-panel';

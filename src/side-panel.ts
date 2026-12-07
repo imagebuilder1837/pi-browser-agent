@@ -1,5 +1,5 @@
 import { panelPort, type PanelCommand, type PanelMessage } from './extension-messages.ts';
-import type { ModelRef } from './session-store.ts';
+import { modelKey, subscriptionProviderId } from './model-options.ts';
 import { subscriptionText } from './subscription-text.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
@@ -52,15 +52,13 @@ let storageKey: string;
 let windowId: number;
 let pendingWrites = Promise.resolve();
 let requestedSession: string | undefined;
-let swapSteeringAndFollowUp = false;
 let composing = false;
 let editSelection: [number, number] | undefined;
 let snapshot: Extract<PanelMessage, { kind: 'snapshot' }> | undefined;
 let port: chrome.runtime.Port | undefined;
 
 const session = () => snapshot?.sessions.find(item => item.id === state.selected) ?? snapshot?.sessions[0];
-const modelKey = (model: ModelRef) => JSON.stringify([model.provider, model.id]);
-const choices = () => snapshot?.subscription.models.map(option => ({ ...option, provider: 'openai' })) ?? [];
+const choices = () => snapshot?.modelOptions ?? [];
 const append = (draft: string, messages: { text: string }[]) => [draft, ...messages.map(item => item.text)].filter(Boolean).join('\n');
 
 function savePanel() {
@@ -222,7 +220,8 @@ function renderSession() {
   )));
   if (current) sessions.value = current.id;
   const options = choices();
-  models.replaceChildren(...options.map(model => new Option(model.name, modelKey(model))));
+  models.replaceChildren(...options.map(model => new Option(`${model.name} — ${model.providerName}` +
+    (model.provider === model.providerName ? '' : ` (${model.provider})`), modelKey(model))));
   if (current?.model) {
     const selection = modelKey(current.model);
     if (!options.some(option => modelKey(option) === selection)) {
@@ -236,7 +235,7 @@ function renderSession() {
   const notice = snapshot?.subscription.notice;
   const accessFailed = notice === 'refresh-failed' || notice === 'refresh-invalid' || notice === 'storage-failed';
   status.textContent = !snapshot ? text.unavailable : run?.status === 'interrupted' ? labels.interrupted :
-    run?.status === 'failed' && current?.model?.provider === 'openai' && accessFailed ? subscriptionText[notice] :
+    run?.status === 'failed' && current?.model?.provider === subscriptionProviderId && accessFailed ? subscriptionText[notice] :
       run ? text[run.status] : snapshot.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;
   output.replaceChildren();
   for (const entry of current?.history ?? []) {
@@ -326,7 +325,8 @@ prompt.onkeydown = event => {
     recallWaiting();
   } else if (event.key === 'Enter') {
     event.preventDefault();
-    submit(event.altKey !== swapSteeringAndFollowUp ? 'follow-up' : 'steering');
+    const swap = snapshot?.swapSteeringAndFollowUp ?? false;
+    submit(event.altKey !== swap ? 'follow-up' : 'steering');
   }
 };
 start.onclick = () => submit();
@@ -345,13 +345,6 @@ async function initialize() {
   storageKey = `side-panel:${windowId}`;
   const saved = await chrome.storage.session.get<Record<string, PanelState | undefined>>(storageKey);
   state = saved[storageKey] ?? state;
-  const applyGeneralSettings = (settings: unknown) => {
-    swapSteeringAndFollowUp = (settings as { swapSteeringAndFollowUp?: boolean } | undefined)?.swapSteeringAndFollowUp === true;
-  };
-  applyGeneralSettings((await chrome.storage.local.get('settings')).settings);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.settings) applyGeneralSettings(changes.settings.newValue);
-  });
   port = await connect<PanelMessage>(panelPort, render);
   controls();
 }

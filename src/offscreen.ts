@@ -2,8 +2,12 @@ import type { AuthorizationEvent } from './authorization-tab.ts';
 import { browserToolInvoker } from './browser-tool-client.ts';
 import { browserToolError, type BrowserToolName } from './browser-tool-contract.ts';
 import { executeCode } from './codemode.ts';
+import { configurationRuntime } from './configuration-runtime.ts';
+import { subscriptionOverrides } from './configuration.ts';
+import { configuredModelOptions, customProviderRequest } from './custom-provider.ts';
 import { panelPort, serviceWorker, settingsPort,
   type PanelCommand, type PanelMessage, type SettingsCommand, type Snapshot } from './extension-messages.ts';
+import { subscriptionProviderId } from './model-options.ts';
 import { sessionStore } from './session-store.ts';
 import { createSessions, type RunOrigin, type SessionPanel } from './sessions.ts';
 import { subscriptionRunModel } from './subscription-run-model.ts';
@@ -14,19 +18,23 @@ const settings = new Set<chrome.runtime.Port>();
 const subscription = createSubscription({
   open: request => serviceWorker({ kind: 'open-authorization', request }),
   close: attemptId => serviceWorker({ kind: 'close-authorization', attemptId }),
-}, publish, () => { void sessions.stopProvider('openai'); });
+}, publish, () => { void sessions.stopProvider(subscriptionProviderId); });
 const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
   .then(result => subscription.restore(result?.orphanClosed));
+const configuration = configurationRuntime(rename => rename ? sessions.renameProvider(rename) : publishPanels());
 const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
   resolveModel(ref) {
-    if (ref.provider !== 'openai') return;
+    const configured = configuration.current();
+    if (ref.provider !== subscriptionProviderId) return customProviderRequest(configured, ref);
     const option = subscription.view().models.find(model => model.id === ref.id);
-    return option && subscriptionRunModel(option, subscription.getAccessToken);
+    const overrides = subscriptionOverrides(configured);
+    return option && subscriptionRunModel(option, subscription.getAccessToken, undefined,
+      Object.hasOwn(overrides, ref.id) ? overrides[ref.id] : undefined);
   },
   executeCode: (origin, code, signal, store) => executeCode(code, signal,
     (name, args, toolSignal) => invokeBrowserTool(origin, name, args, toolSignal), { store }),
 });
-const panelReady = Promise.all([subscriptionReady, sessions.ready]);
+const panelReady = Promise.all([subscriptionReady, sessions.ready, configuration.ready]);
 void panelReady.catch(() => {});
 
 function post(port: chrome.runtime.Port, message: Snapshot | PanelMessage) {
@@ -34,7 +42,13 @@ function post(port: chrome.runtime.Port, message: Snapshot | PanelMessage) {
 }
 
 function panelSnapshot(): PanelMessage {
-  return { kind: 'snapshot', subscription: subscription.view(), sessions: sessions.views() };
+  const view = subscription.view();
+  const configured = configuration.current();
+  const overrides = subscriptionOverrides(configured);
+  const modelOptions = [...view.models.map(option => ({ ...option,
+    name: (Object.hasOwn(overrides, option.id) ? overrides[option.id].name : undefined) ?? option.name,
+    provider: subscriptionProviderId, providerName: 'ChatGPT' })), ...configuredModelOptions(configured)];
+  return { kind: 'snapshot', subscription: view, sessions: sessions.views(), modelOptions, ...configured.settings };
 }
 
 function publishPanels() {
@@ -70,6 +84,7 @@ function settingsCommand(command: SettingsCommand) {
 }
 
 chrome.runtime.onConnect.addListener(port => {
+  if (configuration.connect(port)) return;
   if (port.sender?.id !== chrome.runtime.id) return;
   const isPanel = port.name === panelPort && port.sender.url === chrome.runtime.getURL('side-panel.html');
   const isSettings = port.name === settingsPort && port.sender.url === chrome.runtime.getURL('settings.html');

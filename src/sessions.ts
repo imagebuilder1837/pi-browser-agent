@@ -2,7 +2,9 @@ import type { AgentEvent } from '@earendil-works/pi-agent-core';
 import type { Message, UserMessage } from '@earendil-works/pi-ai';
 import type { CodemodeOutcome, CodemodeStore } from './codemode.ts';
 import { runPrompt, type QueueKind, type RunModel } from './run.ts';
-import type { ModelRef, QueuedMessage, SessionRecord, SessionStore, ToolRecord } from './session-store.ts';
+import type { ProviderRename } from './configuration.ts';
+import type { ModelRef } from './model-options.ts';
+import type { QueuedMessage, SessionRecord, SessionStore, ToolRecord } from './session-store.ts';
 
 export type PanelCommand = { sessionId: string } & (
   { kind: 'create-session' }
@@ -313,7 +315,18 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
       inSession(id, () => { if (activeRuns.get(id) === active) stop(active); })));
   }
 
-  return { ready, views, command, disconnect, stopProvider };
+  async function renameProvider({ from, to }: ProviderRename) {
+    await ready;
+    await Promise.all([...rows.keys()].map(id => inSession(id, async () => {
+      const session = rows.get(id)!;
+      if (session.model?.provider === from) {
+        await save({ ...session, model: { ...session.model, provider: to } });
+      }
+    })));
+    changed();
+  }
+
+  return { ready, views, command, disconnect, stopProvider, renameProvider };
 }
 
 export type SessionView = ReturnType<ReturnType<typeof createSessions>['views']>[number];

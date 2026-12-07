@@ -69,6 +69,33 @@ const start = (panel, id, text, selection = model) => panel.command(id,
 const queue = (panel, id, runId, text, kind) => panel.command(id,
   { kind: 'queue', id: `id:${text}`, text, runId, queue: kind });
 
+test('renaming a Provider changes the persisted Session model while a live Run keeps its original request', { timeout: 10000 }, async () => {
+  const firstRequest = Promise.withResolvers();
+  const firstReply = Promise.withResolvers();
+  const storage = disk();
+  const live = fixture(body => {
+    if (userTexts(body).includes('Follow-up after rename')) return answer('Follow-up completed');
+    firstRequest.resolve();
+    return firstReply.promise;
+  }, { storage });
+  const sessionId = await live.initialSession();
+  const panel = live.panel();
+  const original = { provider: 'original', id: 'vendor/model' };
+  await start(panel, sessionId, 'Start original Run', original);
+  await firstRequest.promise;
+  await live.sessions.renameProvider({ from: original.provider, to: 'renamed' });
+  await queue(panel, sessionId, live.view(sessionId).run.id, 'Follow-up after rename', 'follow-up');
+  firstReply.resolve(answer('Original request completed'));
+  await live.untilStatus(sessionId, 'completed');
+
+  const reopened = fixture(() => answer('New Run completed'), { storage });
+  await reopened.sessions.ready;
+  await start(reopened.panel(), sessionId, 'Send after reopening', reopened.view(sessionId).model);
+  await reopened.untilStatus(sessionId, 'completed');
+  assert.deepEqual([...live.requests, ...reopened.requests].map(({ ref }) => ref),
+    [original, original, { ...original, provider: 'renamed' }]);
+});
+
 test('a reconnect sees the same live Run; Pi sends Steering after tools and Follow-up at its idle boundary', { timeout: 10000 }, async () => {
   const working = Promise.withResolvers();
   const release = Promise.withResolvers();
