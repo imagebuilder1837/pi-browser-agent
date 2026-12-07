@@ -30,6 +30,8 @@ From the repository root, run `npm run build` and then `node test/edge-browser-t
 
 [Edge can activate the target tab when showing a native `beforeunload` confirmation](https://github.com/imagebuilder1837/pi-browser-agent/issues/19#issuecomment-7484911071), even with a preset answer. The receipt's `tabActivation` compares the tab's state at tool start and receipt time, which leaves the cause of a switch undetermined. The fixture starts both leave attempts in a background tab and uses browser events to distinguish native activation from an explicit `select_page` while the operator leaves the window alone.
 
+Use `node test/edge-browser-tools.mjs --visual [unpacked-directory]` for the screenshot and coordinate checks. Open the printed visual foreground URL in a disposable Edge profile. An anonymous loopback Responses fixture verifies the PNG image blocks and their delivered sizes. The report includes background scroll, trusted CSS-coordinate events at 125% page zoom, limit feedback, and the original tab's activity and visibility. Window focus is recorded separately from tab activation.
+
 ## Edge: sessions and input recovery
 
 Reuse the connected profile and background fixture from the preceding scenario. For a repeatable input window, request the delayed `evaluate_script` call from step 5; the call's executing status marks the window for the next action.

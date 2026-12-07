@@ -1,6 +1,7 @@
 import { runAgentLoop, type AgentEvent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core';
 import { createInitialSystemMessage, toToolDeclaration, type Api, type Message, type Model, type UserMessage } from '@earendil-works/pi-ai';
 import { browserToolDescriptions } from './browser-tool-contract.ts';
+import type { CodemodeOutcome } from './codemode.ts';
 
 export type RunResult = { status: 'completed'; text: string } | { status: 'stopped' | 'failed' };
 export interface RunModel { model: Model<Api>; stream: StreamFn }
@@ -12,7 +13,7 @@ interface RunPrompt {
   signal: AbortSignal;
   takeMessages?(kind: QueueKind): Promise<UserMessage[]>;
   onEvent?(event: AgentEvent): Promise<void>;
-  executeCode(callId: string, code: string, signal: AbortSignal): Promise<{ text: string; ok: boolean }>;
+  executeCode(callId: string, code: string, signal: AbortSignal): Promise<Pick<CodemodeOutcome, 'text' | 'ok' | 'images'>>;
 }
 
 export async function runPrompt({ model, prompt, history = [], signal, takeMessages, onEvent, executeCode }: RunPrompt): Promise<RunResult> {
@@ -27,7 +28,7 @@ export async function runPrompt({ model, prompt, history = [], signal, takeMessa
       signal.throwIfAborted();
       const result = await executeCode(callId, (args as { code: string }).code, signal);
       signal.throwIfAborted();
-      return { content: [{ type: 'text', text: result.text }], details: undefined, isError: !result.ok };
+      return { content: [{ type: 'text', text: result.text }, ...(result.images ?? [])], details: undefined, isError: !result.ok };
     },
   };
   const system = createInitialSystemMessage(

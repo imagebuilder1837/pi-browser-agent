@@ -1,7 +1,8 @@
 import { BrowserAction, cdpPages, PendingDialog, ToolFailure, untilAbort, type Debugger } from './browser-cdp.ts';
 import { browserToolDescriptions, browserToolError, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
 import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './browser-elements.ts';
-import { dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './browser-input.ts';
+import { clickAt, dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './browser-input.ts';
+import { takeScreenshot } from './browser-screenshot.ts';
 import { navigate, type Navigation } from './browser-navigation.ts';
 import { isAuthorizationCallback } from './openai-addresses.ts';
 import type { RunOrigin } from './sessions.ts';
@@ -18,6 +19,7 @@ type Input = {
   initScript?: string; handleBeforeUnload?: Navigation['handleBeforeUnload']; bringToFront?: true;
   function?: string; args?: unknown[]; dialogAction?: string; text?: string | string[]; visible?: boolean;
   uid?: string; dblClick?: boolean; value?: string; elements?: Field[]; key?: string;
+  fullPage?: boolean; x?: number; y?: number;
   dialogId?: string; action?: 'accept' | 'dismiss'; promptText?: string;
 };
 const ok = <T extends object>(data: T) => ({ status: 'ok', ...data } as const);
@@ -72,6 +74,16 @@ function validate(name: BrowserToolName, args: unknown): Input {
     case 'wait_for':
       if (!Array.isArray(input.text) || !input.text.length || !input.text.every(nonempty) || !optional(input.visible, 'boolean')) {
         throw invalid('Provide a nonempty text array and an optional visible boolean.');
+      }
+      break;
+    case 'take_screenshot':
+      if (!optional(input.fullPage, 'boolean') || (input.uid !== undefined && !nonempty(input.uid)) || (input.fullPage && input.uid !== undefined)) {
+        throw invalid('Choose the viewport, fullPage:true, or an element uid. Full page and element capture are mutually exclusive.');
+      }
+      break;
+    case 'click_at':
+      if (!Number.isFinite(input.x) || !Number.isFinite(input.y) || !optional(input.dblClick, 'boolean')) {
+        throw invalid('Provide finite x and y coordinates in viewport CSS pixels, and an optional dblClick boolean.');
       }
       break;
     case 'click':
@@ -245,6 +257,13 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
               return ok({ value: result.value ?? null });
             }
             case 'take_snapshot': return await snapshots.capture(sessionId, tabId, doc);
+            case 'take_screenshot':
+              return await takeScreenshot(doc, input.fullPage ?? false, input.uid ? (await ref(input.uid)).objectId : undefined);
+            case 'click_at': {
+              const point = { x: input.x!, y: input.y! };
+              await clickAt(doc, point, input.dblClick ?? false);
+              return ok(point);
+            }
             case 'fill':
               await fill(input as Field);
               return ok({ uid: input.uid });

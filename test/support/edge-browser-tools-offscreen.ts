@@ -1,13 +1,14 @@
 import { browserToolInvoker } from '../../src/browser-tool-client.ts';
 import type { BrowserToolName } from '../../src/browser-tool-contract.ts';
 import { executeCode } from '../../src/codemode.ts';
+import { checkVisualTools } from './edge-visual-offscreen.ts';
 
 const assert = (condition: unknown, message: string) => { if (!condition) throw new Error(message); };
 chrome.runtime.onMessage.addListener(message => {
   if (message.kind === 'run-browser-tool-fixture') void run(message);
 });
 
-async function run({ tabId, windowId, local }: { tabId: number; windowId: number; local: string }) {
+async function run({ tabId, windowId, local, visual }: { tabId: number; windowId: number; local: string; visual: boolean }) {
   const evidence: Record<string, unknown> = { edge: navigator.userAgent, stages: [] };
   const stages = evidence.stages as unknown[];
   const primary = browserToolInvoker({ sessionId: 'edge-primary', windowId });
@@ -26,12 +27,27 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
   };
   const expectedActivations: { stage: string; tabId: number }[] = [];
   const beforeUnloadStages: string[] = [];
-  try {
+  async function exercise() {
     await focus('before', tabId);
-    const opened = success(await call('new_page', { url: `${local}?actions-1` }), 'open');
+    const opened = success(await call('new_page', { url: `${local}?${visual ? 'visual' : 'actions-1'}` }), 'open');
     const { pageId } = opened;
     const backgroundTabId = targetTabId = Number(pageId.split(':').at(-1));
     const args = { pageId };
+    assert(opened.navigation.status === 'committed' && opened.readiness.status === 'ready', JSON.stringify(opened));
+    if (visual) {
+      await focus('before visual tools', tabId, false);
+      stages.push(await checkVisualTools(local, windowId, primary, pageId));
+      await focus('after visual tools', tabId, false);
+      const foreground = success(await call('list_pages'), 'list').pages.find((tab: any) => tab.url === `${local}?foreground-visual`);
+      const visibility = success(await call('evaluate_script', {
+        pageId: foreground.pageId, function: '() => document.body.innerText',
+      }), 'foreground visibility').value;
+      assert(visibility.includes('hidden: 0'), visibility);
+      stages.push({ stage: 'original tab visibility', hiddenTransitions: 0 });
+      success(await call('close_page', args), 'close visual tab');
+      await focus('after close', tabId, false);
+      return;
+    }
     const evaluate = async (fn: string, extras = {}) => success(await call('evaluate_script', { ...args, function: fn, ...extras }), fn).value;
     const snapshot = async () => success(await call('take_snapshot', args), 'snapshot').snapshot as string;
     const uid = (tree: string, title: string) => {
@@ -46,7 +62,6 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
       assert(clicks.length === 1, `${stage}: expected one trusted click, got ${clicks.length}`);
       return clicks[0];
     };
-    assert(opened.navigation.status === 'committed' && opened.readiness.status === 'ready', JSON.stringify(opened));
     const first = await snapshot();
     const click = uid(first, 'Snapshot target');
     const text = uid(first, 'Fixture text');
@@ -164,7 +179,9 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     success(await call('close_page', args), 'close background tab');
     await focus('after close', tabId);
     assert((await call('take_snapshot', args)).code === 'PAGE_UNAVAILABLE', 'Closed tab ID remained usable');
-  } catch (error) { evidence.error = error instanceof Error ? error.message : String(error); }
+  }
+  try { await exercise(); }
+  catch (error) { evidence.error = error instanceof Error ? error.message : String(error); }
   const trace = evidence.focusTrace = await chrome.runtime.sendMessage({ kind: 'finish-fixture-focus-trace', windowId });
   if (!evidence.error) {
     try {

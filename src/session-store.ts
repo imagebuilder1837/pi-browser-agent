@@ -1,11 +1,11 @@
-import type { AssistantMessage, UserMessage } from '@earendil-works/pi-ai';
+import type { AssistantMessage, ImageContent, UserMessage } from '@earendil-works/pi-ai';
 import type { CodemodeStore } from './codemode.ts';
 import type { ModelRef } from './model-options.ts';
 import type { QueueKind } from './run.ts';
 
 export interface RunView { id: string; status: 'running' | 'stopping' | 'completed' | 'stopped' | 'interrupted' | 'failed' }
 export type ToolRecord = { id: string; name: string } & (
-  { status: 'intent' | 'started' } | { status: 'succeeded' | 'error'; text: string }
+  { status: 'intent' | 'started' } | { status: 'succeeded' | 'error'; text: string; images?: ImageContent[] }
 );
 export type HistoryEntry = { role: 'user'; id: string; message: UserMessage }
   | { role: 'assistant'; runId: string; message: AssistantMessage; tools: ToolRecord[] };

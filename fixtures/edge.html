@@ -31,6 +31,20 @@
           type, id: event.target.id, trusted: event.isTrusted, key: event.key ?? null,
         }));
       }
+    } else if (location.search === '?visual') {
+      document.title = 'Pi Background Visual Fixture';
+      document.body.style.margin = '0';
+      fixture.style.cssText = 'position:relative;height:1420px;background:#fff';
+      fixture.innerHTML = `
+        <div style="width:96px;height:48px;background:#4571db"></div>
+        <button id="visual-target" aria-label="Visual target" style="position:absolute;left:88px;top:1000px;width:128px;height:72px;background:#23ac58;border:0;padding:0"></button>
+        <div style="position:absolute;left:48px;bottom:0;width:64px;height:32px;background:#962fae"></div>`;
+      window.fixtureEvents = [];
+      for (const type of ['pointerdown', 'pointerup', 'click', 'dblclick']) {
+        fixture.addEventListener(type, event => fixtureEvents.push({
+          type, id: event.target.id, trusted: event.isTrusted, x: event.clientX, y: event.clientY,
+        }));
+      }
     } else {
       document.title = 'Pi Foreground Fixture';
       let hidden = 0;

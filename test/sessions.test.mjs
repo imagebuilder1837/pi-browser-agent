@@ -96,6 +96,29 @@ test('renaming a Provider changes the persisted Session model while a live Run k
     [original, original, { ...original, provider: 'renamed' }]);
 });
 
+test('a saved screenshot replays as image content with a text-only receipt in a reopened Session', { timeout: 10000 }, async () => {
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bXcAAAAASUVORK5CYII=';
+  const storage = disk();
+  const original = fixture(body => toolResults(body).length ? answer('Saw the image') :
+    toolCall('return await tools.take_screenshot({pageId: "fixture"})'), {
+    storage, invoke: async () => ({ status: 'ok', width: 1, height: 1, image: { type: 'image', mimeType: 'image/png', data } }),
+  });
+  const id = await original.initialSession();
+  await start(original.panel(), id, 'Take a screenshot');
+  await original.untilStatus(id, 'completed');
+  const reopened = fixture(() => answer('Remembered the image'), { storage });
+  await reopened.sessions.ready;
+  await start(reopened.panel(), id, 'Review the screenshot');
+  await reopened.untilStatus(id, 'completed');
+  const text = JSON.stringify({ status: 'ok', width: 1, height: 1, imageIndex: 1 });
+  for (const { body } of [original.requests.at(-1), reopened.requests[0]]) {
+    assert.deepEqual(toolResults(body), [[{ type: 'input_text', text },
+      { type: 'input_image', detail: 'auto', image_url: `data:image/png;base64,${data}` }]]);
+  }
+  assert.equal(visibleTools(reopened.view(id))[0].text, text);
+  assert.equal(JSON.stringify(reopened.view(id)).includes(data), false);
+});
+
 test('a reconnect sees the same live Run; Pi sends Steering after tools and Follow-up at its idle boundary', { timeout: 10000 }, async () => {
   const working = Promise.withResolvers();
   const release = Promise.withResolvers();

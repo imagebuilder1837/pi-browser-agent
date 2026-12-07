@@ -1,21 +1,36 @@
 import type { Protocol } from 'devtools-protocol';
 import { BrowserAction, ToolFailure } from './browser-cdp.ts';
 import type { DocumentSession } from './browser-elements.ts';
+import { captureScreenshot } from './browser-screenshot.ts';
 
 export async function viewport(action: BrowserAction) {
   return (await action.command<Protocol.Page.GetLayoutMetricsResponse>('Page.getLayoutMetrics')).cssVisualViewport;
 }
 
 type Point = { x: number; y: number };
-const capturePointerFrame = (action: BrowserAction) => action.command('Page.captureScreenshot', {
-  format: 'png', fromSurface: true, captureBeyondViewport: false,
-});
+// A cold background document may acknowledge input before its compositor can deliver it.
+const preparePointer = (action: BrowserAction) => captureScreenshot(action);
+
+export async function clickAt(doc: DocumentSession, point: Point, dblClick: boolean) {
+  const action = doc.action;
+  const checkBounds = async () => {
+    const { clientWidth, clientHeight } = await viewport(action);
+    if (!(point.x >= 0 && point.y >= 0 && point.x < clientWidth && point.y < clientHeight)) {
+      throw new ToolFailure('OUT_OF_BOUNDS', 'Click coordinates are outside the current viewport in CSS pixels.', { clientWidth, clientHeight });
+    }
+  };
+  await checkBounds();
+  await preparePointer(action);
+  await checkBounds();
+  await doc.ensureCurrent();
+  await dispatchPointer(action, point, dblClick ? 2 : 1);
+}
 
 export async function dispatchPointer(action: BrowserAction, point: Point, clicks: 0 | 1 | 2) {
   if (!clicks) {
     const moved = action.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, 'move_pointer');
     // Hidden tabs can queue mouse movement until a frame is produced.
-    void capturePointerFrame(action).catch(() => {});
+    void preparePointer(action).catch(() => {});
     await moved;
     return;
   }
@@ -34,8 +49,7 @@ export async function pointAt(doc: DocumentSession, node: { objectId: string }, 
     throw new ToolFailure('ELEMENT_DISABLED', 'The element is disabled.');
   }
   await action.command('DOM.scrollIntoViewIfNeeded', { objectId: node.objectId }, 'scroll_to_element');
-  // Edge may acknowledge input to a cold background document before its compositor can deliver it.
-  await capturePointerFrame(action);
+  await preparePointer(action);
   const view = await viewport(action);
   const hit = await doc.call(function (this: Element, view: Protocol.Page.VisualViewport, click: boolean) {
     if (!this.isConnected || this.ownerDocument !== document) return { code: 'STALE_REFERENCE' };

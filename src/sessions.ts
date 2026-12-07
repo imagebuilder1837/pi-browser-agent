@@ -49,7 +49,7 @@ function transcript(session: SessionRecord): Message[] {
       role: 'toolResult', toolCallId: tool.id, toolName: tool.name, timestamp: entry.message.timestamp,
       isError: tool.status !== 'succeeded',
       content: [{ type: 'text', text: 'text' in tool ? tool.text : tool.status === 'started'
-        ? 'Result unknown; the tool began, but no result was saved.' : 'Tool not executed.' }],
+        ? 'Result unknown; the tool began, but no result was saved.' : 'Tool not executed.' }, ...('images' in tool ? tool.images ?? [] : [])],
     }))];
   });
 }
@@ -59,8 +59,8 @@ function toolRecord(session: SessionRecord, id: string) {
   return entry?.role === 'assistant' ? entry.tools.find(tool => tool.id === id) : undefined;
 }
 
-function settleTool(tool: ToolRecord, result: { text: string; ok: boolean }) {
-  Object.assign(tool, { status: result.ok ? 'succeeded' : 'error', text: result.text });
+function settleTool(tool: ToolRecord, result: Pick<CodemodeOutcome, 'text' | 'ok' | 'images'>) {
+  Object.assign(tool, { status: result.ok ? 'succeeded' : 'error', text: result.text, ...(result.images && { images: result.images }) });
 }
 
 export function createSessions({ store, resolveModel, executeCode, changed }: SessionOptions) {
@@ -106,7 +106,8 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
       return { id: session.id, model: session.model, run, queue, partial: active?.partial,
         history: session.history.map(entry => entry.role === 'user' ?
           { role: entry.role, id: entry.id, text: messageText(entry.message) } :
-          { role: entry.role, text: messageText(entry.message), tools: entry.tools.map(tool => ({ ...tool,
+          { role: entry.role, text: messageText(entry.message), tools: entry.tools.map(tool => ({
+            id: tool.id, name: tool.name, ...('text' in tool && { text: tool.text }),
             status: entry.runId === run?.id && ongoing(run) ? tool.status :
               tool.status === 'started' ? 'unknown' as const : tool.status === 'intent' ? 'not-executed' as const : tool.status,
           })) }),

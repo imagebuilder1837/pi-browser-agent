@@ -1,3 +1,7 @@
+import type { ImageContent } from '@earendil-works/pi-ai';
+
+export type ScreenshotResult = { status: 'ok'; width: number; height: number; image: ImageContent };
+
 export const browserToolDescriptions = {
   list_pages: 'list_pages() lists ordinary pages in all windows: {pages: [{pageId, windowId, title, url, active}]}.',
   new_page: 'new_page({url, windowId?, timeout?}) opens a background tab and reports its pageId and initial navigation. Defaults to the Run window.',
@@ -7,6 +11,8 @@ export const browserToolDescriptions = {
   evaluate_script: 'evaluate_script({pageId, function: "() => document.body.innerText", args?, timeout?, dialogAction?}) runs a sync or async main-document function and returns {value}. Pass an element as {uid} in args. dialogAction is "accept", "dismiss", or a prompt answer.',
   wait_for: 'wait_for({pageId, text, visible?, timeout?}) waits across navigation for any candidate in a nonempty text array; returns {text}. Matching is case-sensitive. Set visible:true to require shown content.',
   take_snapshot: 'take_snapshot({pageId}) returns {snapshot}, the main document accessibility tree with element uids. Rediscover stale uids with another snapshot.',
+  take_screenshot: 'take_screenshot({pageId, fullPage?, uid?}) captures the current viewport, the full page with fullPage:true, or an element with uid (which may scroll it into view). Full page and element are mutually exclusive. Returns {width, height, imageIndex} on success: actual PNG pixel dimensions and the one-based image index in the Code Mode result. Images are attached separately for image-capable models.',
+  click_at: 'click_at({pageId, x, y, dblClick?}) clicks within the current main viewport, in CSS pixels from its top left. Out-of-bounds coordinates fail. Convert screenshot pixels to CSS pixels before using them.',
   click: 'click({pageId, uid, dblClick?}) clicks a hit-tested element or selects a particular native single-select option.',
   fill: 'fill({pageId, uid, value}) fills a native text box, textarea, single select, checkbox ("true"/"false") or radio ("true"). Select labels match exactly; click a candidate uid to disambiguate duplicate labels.',
   fill_form: 'fill_form({pageId, elements: [{uid, value}]}) fills in order, stops at the first obstruction and reports completed, current and unattempted items.',
