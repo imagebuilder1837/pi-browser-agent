@@ -3,7 +3,7 @@ import { OpenAICompletionsCompatSchema, OpenAIResponsesCompatSchema } from '@ear
 import { ModelCostSchema, ModelInputLimitsSchema, ModelInputModalitySchema, ThinkingLevelMapSchema } from '@earendil-works/pi-ai/providers/model-schema';
 import { arr, bool, compile, int, str } from '@earendil-works/pi-schema';
 
-export const subscriptionProviderId = 'openai';
+import { subscriptionProviderId } from './model-options.ts';
 export const providerApis = ['openai-responses', 'openai-completions'] as const;
 export type ProviderApi = typeof providerApis[number];
 export type ModelParameters = Partial<Pick<Model<ProviderApi>, 'name' | 'reasoning' | 'thinkingLevelMap' |

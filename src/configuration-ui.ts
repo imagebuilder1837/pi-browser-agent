@@ -52,6 +52,14 @@ const copy = chinese ? zh : en;
 for (const node of document.querySelectorAll<HTMLElement>('[data-config-text]')) {
   node.textContent = copy[node.dataset.configText as keyof typeof copy];
 }
+for (const link of document.querySelectorAll<HTMLButtonElement>('[data-settings-section]')) {
+  link.onclick = () => {
+    const section = element(link.dataset.settingsSection!);
+    section.tabIndex = -1;
+    section.focus();
+    section.scrollIntoView();
+  };
+}
 
 const general = element<HTMLFieldSetElement>('general-fields');
 const swapKeys = element<HTMLInputElement>('swap-keys');

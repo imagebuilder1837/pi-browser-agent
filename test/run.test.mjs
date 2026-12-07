@@ -3,8 +3,8 @@ import test from 'node:test';
 import { createBrowserTools } from '../src/browser-tools.ts';
 import { executeCode } from '../src/codemode.ts';
 import { runPrompt } from '../src/run.ts';
-import { browserWorker } from './support/browser-worker.mjs';
 import { answer, subscriptionFixture, toolCall } from './support/pi-responses.mjs';
+import { browserWorker } from './support/browser-worker.mjs';
 
 const marker = 'fixture-only-marker-6f1';
 const target = 'http://127.0.0.1/target';
@@ -32,15 +32,15 @@ function launch({ code, evaluatePage = async () => marker, signal = new AbortCon
   };
   const invoke = createBrowserTools(browser, async () => new Set([11]));
   const requests = [];
-  const finished = runPrompt({ prompt: 'Read the marker from the background test page.',
-    signal, executeCode: (script, active) => executeCode(script, active, invoke, browserWorker),
-    model: subscriptionFixture(async (url, init) => {
-      const body = JSON.parse(init.body);
-      requests.push({ url: String(url), body });
-      if (requests.length === 1) return toolCall(code);
-      const { output } = body.input.find(item => item.type === 'function_call_output');
-      return answer(JSON.parse(output).value);
-    }),
+  const model = subscriptionFixture(async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push({ url: String(url), body });
+    if (requests.length === 1) return toolCall(code);
+    const { output } = body.input.find(item => item.type === 'function_call_output');
+    return answer(JSON.parse(output).value);
+  });
+  const finished = runPrompt({ model, prompt: { role: 'user', content: 'Read the marker from the background test page.', timestamp: Date.now() },
+    signal, executeCode: (_callId, script, active) => executeCode(script, active, invoke, { spawn: browserWorker }),
   });
   return { finished, commands, requests };
 }

@@ -4,7 +4,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { customProvider, mergeModelParameters, type Configuration, type ProviderApi } from './configuration.ts';
 import { defaultModelParameters, modelRequest } from './model-request.ts';
-import type { ModelChoice, ModelSelection } from './model-options.ts';
+import type { ModelChoice, ModelRef } from './model-options.ts';
 
 export function configuredModelOptions(configuration: Configuration): ModelChoice[] {
   return Object.entries(configuration.providers).flatMap(([id, provider]) => customProvider(provider)
@@ -12,7 +12,7 @@ export function configuredModelOptions(configuration: Configuration): ModelChoic
     : []);
 }
 
-export function customProviderRequest(configuration: Configuration, selection: ModelSelection, transport = fetch) {
+export function customProviderRequest(configuration: Configuration, selection: ModelRef, transport = fetch) {
   const { provider: id, id: modelId } = selection;
   const provider = Object.hasOwn(configuration.providers, id) ? configuration.providers[id] : undefined;
   if (!customProvider(provider)) return;

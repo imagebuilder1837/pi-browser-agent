@@ -1,12 +1,9 @@
 export interface ModelOption { id: string; name: string }
-export interface ModelSelection { provider: string; id: string }
-export interface ModelChoice extends ModelOption, ModelSelection { providerName: string }
+export interface ModelRef { provider: string; id: string }
+export interface ModelChoice extends ModelRef { name: string; providerName: string }
 
-export const modelKey = ({ provider, id }: ModelSelection) => `${provider}/${id}`;
-export function modelSelection(key: string): ModelSelection | undefined {
-  const separator = key.indexOf('/');
-  if (separator > 0 && separator < key.length - 1) return { provider: key.slice(0, separator), id: key.slice(separator + 1) };
-}
+export const subscriptionProviderId = 'openai';
+export const modelKey = ({ provider, id }: ModelRef) => `${provider}/${id}`;
 
 export function listedModels(body: unknown): ModelOption[] {
   const entries = (body as { models?: unknown } | null)?.models;

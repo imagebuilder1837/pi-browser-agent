@@ -1,8 +1,8 @@
 import type { Model } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import { mergeModelParameters, subscriptionProviderId, type ModelParameters } from './configuration.ts';
-import type { ModelOption } from './model-options.ts';
+import { mergeModelParameters, type ModelParameters } from './configuration.ts';
+import { subscriptionProviderId, type ModelOption } from './model-options.ts';
 import { defaultModelParameters, modelRequest } from './model-request.ts';
 import { subscriptionResource } from './openai-addresses.ts';
 import type { RunModel } from './run.ts';
