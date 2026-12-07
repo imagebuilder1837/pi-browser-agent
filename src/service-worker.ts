@@ -1,7 +1,8 @@
 import { authorizationTabs } from './authorization-tab.ts';
-import { browserToolError, type BrowserToolContext, type BrowserToolName } from './browser-tool-contract.ts';
+import { browserToolError, type BrowserToolName } from './browser-tool-contract.ts';
 import { createBrowserTools } from './browser-tools.ts';
 import { browserToolPort, type ServiceWorkerCommand } from './extension-messages.ts';
+import type { RunOrigin } from './sessions.ts';
 
 const offscreenPath = 'offscreen.html';
 const offscreenUrl = chrome.runtime.getURL(offscreenPath);
@@ -55,15 +56,15 @@ chrome.runtime.onConnect.addListener(port => {
   let invoked = false;
   port.onDisconnect.addListener(() => controller.abort());
   port.onMessage.addListener((message: { kind: 'cancel' } | {
-    kind: 'invoke'; context: BrowserToolContext; name: BrowserToolName; args: unknown;
+    kind: 'invoke'; origin: RunOrigin; name: BrowserToolName; args: unknown;
   }) => {
-    if (message.kind === 'cancel') { controller.abort(); return; }
-    if (invoked || message.kind !== 'invoke') return;
+    if (message?.kind === 'cancel') { controller.abort(); return; }
+    if (invoked || message?.kind !== 'invoke') return;
     invoked = true;
-    const { context, name, args } = message;
-    const invocation = typeof context?.sessionId === 'string' && context.sessionId
-      ? browserTools(context)(name, args, controller.signal)
-      : Promise.resolve(browserToolError('INVALID_ARGUMENTS', 'A browser-tool Session is required.'));
+    const { origin, name, args } = message;
+    const invocation = typeof origin?.sessionId === 'string' && origin.sessionId && Number.isSafeInteger(origin.windowId)
+      ? browserTools(origin)(name, args, controller.signal)
+      : Promise.resolve(browserToolError('INVALID_ARGUMENTS', 'A browser-tool Run origin is required.'));
     void invocation.then(result => {
       try { port.postMessage(result); } catch { /* The calling Run already disconnected. */ }
     });

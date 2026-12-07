@@ -24,6 +24,10 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory fixtures
 
 To exercise authorization cancellation, open Settings in a fresh isolated profile, start sign-in and close the dedicated tab before confirming authorization. Settings should show the closed-tab outcome and offer sign-in again. The **Cancel sign-in** action should show the cancelled outcome and close the dedicated tab.
 
+## Edge: background browser actions
+
+From the repository root, run `npm run build` and then `node test/edge-browser-tools.mjs`. Load the printed test-extension directory in a disposable Edge profile and open the printed foreground URL. Use an Edge-accessible copy of the generated extension if needed under WSL. The fixture runs without a subscription. Keep the fixture window focused through the run and save the terminal's JSON report; its trusted page events and foreground observations distinguish delivered input from a successful CDP reply.
+
 ## Edge: sessions and input recovery
 
 Reuse the connected profile and background fixture from the preceding scenario. For a repeatable input window, request the delayed `evaluate_script` call from step 5; the call's executing status marks the window for the next action.

@@ -1,9 +1,10 @@
 import { BrowserAction, cdpPages, PendingDialog, ToolFailure, type Debugger } from './browser-cdp.ts';
-import { browserToolDescriptions, browserToolError, type BrowserToolContext, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
+import { browserToolDescriptions, browserToolError, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
 import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './browser-elements.ts';
 import { dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './browser-input.ts';
 import { navigate, type Navigation } from './browser-navigation.ts';
 import { isAuthorizationCallback } from './openai-addresses.ts';
+import type { RunOrigin } from './sessions.ts';
 
 export type Browser = {
   tabs: Pick<typeof chrome.tabs, 'create' | 'get' | 'query' | 'remove' | 'update' | 'onRemoved'>;
@@ -98,7 +99,7 @@ function validate(name: BrowserToolName, args: unknown): Input {
 }
 
 export function createBrowserTools(browser: Browser, authorizationTabIds: () => Promise<ReadonlySet<number>>,
-  browserEpoch: () => Promise<string>): (context: BrowserToolContext) => InvokeBrowserTool {
+  browserEpoch: () => Promise<string>): (origin: RunOrigin) => InvokeBrowserTool {
   const attach = cdpPages(browser.debugger);
   const snapshots = new PageSnapshots();
   browser.tabs.onRemoved.addListener(tabId => snapshots.remove(tabId));

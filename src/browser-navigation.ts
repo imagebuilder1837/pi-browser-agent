@@ -24,6 +24,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
   let sent = false;
   let committed = false;
   let changed = deferred<void>();
+  const documentAccess = (url: string | undefined) => isWebUrl(url) ? 'ordinary_page' : 'unavailable';
   const refresh = () => {
     if (!sent) return;
     const frame = expectedLoader ? frames.get(expectedLoader) : [...frames.values()].at(-1);
@@ -31,11 +32,13 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
       committed = true;
       navigation.status = 'committed';
       navigation.url = frame.url;
+      action.details.documentAccess = documentAccess(frame.url);
       readiness.status = ready.has(frame.loaderId) ? 'ready' : 'pending';
     } else if (!expectedLoader && (expectedUrl ? same.has(expectedUrl) : same.size > 0)) {
       committed = true;
       navigation.status = 'same_document';
       navigation.url = expectedUrl ?? [...same].at(-1);
+      action.details.documentAccess = documentAccess(navigation.url);
       readiness.status = 'ready';
     }
   };
@@ -59,7 +62,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
     ? { accept: input.handleBeforeUnload === 'accept' } : undefined;
 
   const script = input.initScript === undefined ? undefined : {
-    registration: 'pending', execution: 'unknown', cleanup: 'not_needed', marker: `pi_init_${crypto.randomUUID()}`,
+    registration: 'not_started', execution: 'unknown', cleanup: 'not_needed', marker: `pi_init_${crypto.randomUUID()}`,
   };
   if (script) action.details.initScript = { registration: script.registration, execution: script.execution, cleanup: script.cleanup };
   let registration: Promise<Protocol.Page.AddScriptToEvaluateOnNewDocumentResponse> | undefined;
@@ -80,7 +83,11 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
           globalThis[${JSON.stringify(script.marker)}] = true;
           (0, eval)(${JSON.stringify(input.initScript)});
         }`;
-        await action.run(() => registration = page.send('Page.addScriptToEvaluateOnNewDocument', { source }), 'register_init_script');
+        await action.run(() => {
+          registration = page.send('Page.addScriptToEvaluateOnNewDocument', { source });
+          script.registration = 'unknown';
+          return registration;
+        }, 'register_init_script');
         script.registration = 'registered';
       }
       sent = true;
@@ -91,6 +98,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
         refresh();
         if (!committed) {
           navigation.status = tab?.url === input.url && tab?.pendingUrl !== input.url ? 'opened' : 'requested';
+          if (navigation.status === 'opened') action.details.documentAccess = documentAccess(tab?.url);
           readiness.status = 'not_applicable';
         }
       } else if (input.type === 'url') {
@@ -143,5 +151,5 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
       action.details.initScript = { registration: script.registration, execution: script.execution, cleanup: script.cleanup };
     }
   }
-  return { status: 'ok', ...action.details, documentAccess: isWebUrl(navigation.url) ? 'ordinary_page' : 'unavailable' };
+  return { status: 'ok', ...action.details };
 }

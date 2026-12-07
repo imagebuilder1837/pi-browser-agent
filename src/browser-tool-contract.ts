@@ -1,5 +1,3 @@
-import type { RunOrigin } from './sessions.ts';
-
 export const browserToolDescriptions = {
   list_pages: 'list_pages() lists ordinary pages in all windows: {pages: [{pageId, windowId, title, url, active}]}.',
   new_page: 'new_page({url, windowId?, timeout?}) opens a background tab and reports its pageId and initial navigation. Defaults to the Run window.',
@@ -20,7 +18,6 @@ export const browserToolDescriptions = {
 
 export type BrowserToolName = keyof typeof browserToolDescriptions;
 export type InvokeBrowserTool = (name: BrowserToolName, args: unknown, signal: AbortSignal) => Promise<unknown>;
-export type BrowserToolContext = RunOrigin;
 
 export function browserToolError(code: string, message: string, progress: 'not_executed' | 'unknown' | 'confirmed' = 'not_executed') {
   return { status: 'error', code, message, progress } as const;

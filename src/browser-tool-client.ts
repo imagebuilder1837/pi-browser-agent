@@ -1,10 +1,13 @@
-import { browserToolError, type BrowserToolContext, type InvokeBrowserTool } from './browser-tool-contract.ts';
+import { browserToolError, type InvokeBrowserTool } from './browser-tool-contract.ts';
 import { browserToolPort } from './extension-messages.ts';
+import type { RunOrigin } from './sessions.ts';
 
-export function browserToolInvoker(context: BrowserToolContext): InvokeBrowserTool {
+export function browserToolInvoker(origin: RunOrigin): InvokeBrowserTool {
   return (name, args, signal) => new Promise(resolve => {
     if (signal.aborted) return resolve(browserToolError('CANCELLED', 'Browser tool stopped before dispatch.'));
-    const port = chrome.runtime.connect({ name: browserToolPort });
+    let port: chrome.runtime.Port;
+    try { port = chrome.runtime.connect({ name: browserToolPort }); }
+    catch { return resolve(browserToolError('BROWSER_UNAVAILABLE', 'The browser tool connection could not be opened.')); }
     let finished = false;
     const cancel = () => {
       try { port.postMessage({ kind: 'cancel' }); }
@@ -23,7 +26,7 @@ export function browserToolInvoker(context: BrowserToolContext): InvokeBrowserTo
       void chrome.runtime.lastError;
       finish(browserToolError('BROWSER_UNAVAILABLE', 'Browser tools disconnected after dispatch.', 'unknown'));
     });
-    try { port.postMessage({ kind: 'invoke', context, name, args }); }
+    try { port.postMessage({ kind: 'invoke', origin, name, args }); }
     catch { finish(browserToolError('BROWSER_UNAVAILABLE', 'The browser tool request could not be dispatched.')); }
   });
 }
