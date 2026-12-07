@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>一次性原型 · ChatGPT 订阅跨重启续期</title>
+<style>
+  body { font: 16px/1.65 system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; }
+  button { font: inherit; margin-right: .5rem; }
+  pre { border: 1px solid #888; padding: .8rem; white-space: pre-wrap; }
+</style>
+<h1>一次性原型 · ChatGPT 订阅跨重启续期</h1>
+<p>验证 Edge 重启后，访问令牌自然到期时能否用 IndexedDB 中的凭据刷新，以及再次重启能否使用已轮换的刷新令牌。真实授权只在 OpenAI 页面完成。实验仅在一次性 Edge 配置中使用；凭据存入扩展自有 IndexedDB 不符合 OpenAI 的存储指引。</p>
+<ol>
+  <li>登录并选模型，点「单次推理」确认初始第 0 代可用。记下「最早测试时间」。</li>
+  <li>等到该时间过后，完全退出此测试配置的 Edge 后重新打开。保持同一配置和扩展。点「并发推理（两次）」；两条请求应使用新一代凭据，本轮刷新 POST 应为 1。</li>
+  <li>等新一代也到期，再完全退出并重开 Edge，点「单次推理」验证再次轮换。</li>
+</ol>
+<button id="sign-in" type="button" disabled>Continue with ChatGPT</button>
+<button id="cancel" type="button" disabled>取消登录</button>
+<p>
+  <button id="models" type="button" disabled>取模型目录</button>
+  <label for="model">订阅模型：</label>
+  <select id="model" disabled></select>
+</p>
+<button id="infer" type="button" disabled>单次推理</button>
+<button id="dual" type="button" disabled>并发推理（两次）</button>
+<pre id="live-status" aria-live="polite">正在打开实验存储</pre>
+<button id="revoke" type="button" disabled>撤销本次会话并清空本地令牌</button>
+<details>
+  <summary>模拟：收到轮换响应后、写入之前退出 Edge（无真实凭据、无网络）</summary>
+  <ol>
+    <li>点「模拟轮换并暂停」，等待显示客户端已收到新令牌。</li>
+    <li>完全退出并重开 Edge，在本页点「模拟恢复请求」。模拟服务端会拒绝旧令牌；页面应提示需要重新登录。</li>
+  </ol>
+  <button id="fixture-start" type="button">模拟轮换并暂停</button>
+  <button id="fixture-resume" type="button">模拟恢复请求</button>
+  <pre id="fixture-status" aria-live="polite">正在读取模拟状态</pre>
+</details>
+<script type="module" src="live.js"></script>
+<script type="module" src="simulation.js"></script>
+</html>

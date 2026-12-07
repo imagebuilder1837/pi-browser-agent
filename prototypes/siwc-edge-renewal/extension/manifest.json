@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Pi Browser Agent — Renewal Prototype",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAk2A84MkoXImHlxRLjSGXBvSyB/JgxjTKvZ03xu/hUgEFbK5kZxTlXeS8I0eEQ9hzjTF7IoXn4Vq7p9ZVkMGnUaS56luUhqF0zj++U8eLmHz7cfFOOejuGjaPM3M6Bt/cAwhaTnW2sT/8thdV81zeVKaZIpOg+NalbSEssbiyAeigaX9OdFy85vvGg8wuWXRdgzYEXGtzWpY3Vm3VpPpwAQlXwV5Rc1g2e2g0F9lRMa2T0GVVy/fonoMqbQ+rgqbi6BdBdqW91anykN4uHTj3evT/cFjz93jR0rW0fkQXr6tIPUdDJ8QBE7B/xvGf28+UILS1CuK1v3Bxo8O2LBbAlQIDAQAB",
+  "action": {
+    "default_title": "Open Renewal Prototype"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "permissions": [
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://auth.openai.com/*",
+    "https://api.openai.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src https://auth.openai.com https://api.openai.com"
+  }
+}
