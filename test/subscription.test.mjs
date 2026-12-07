@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { credentialStore } from '../src/credential-store.ts';
+import { createSubscription } from '../src/subscription.ts';
+
+const planScope = 'chatgpt.tokens.use.direct';
+const legacy = { access: 'fixture-access-0', refresh: 'fixture-refresh-0', expiresAt: 10000, scope: [planScope],
+  clientId: 'fixture-client', accountId: 'fixture-account' };
+const hostId = 'urn:uuid:00000000-0000-4000-8000-000000000001';
+const rotated = generation => Response.json({ access_token: `fixture-access-${generation}`, refresh_token: `fixture-refresh-${generation}`,
+  expires_in: 3600, token_type: 'bearer', ...(generation === 1 ? { scope: `openid ${planScope}` } : {}) });
+const catalog = () => Response.json({ models: [{ slug: 'fixture-model', visibility: 'list' }] });
+
+async function setup(t, transport, seed = legacy) {
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { delete globalThis.indexedDB; });
+  let now = 20000;
+  t.mock.method(Date, 'now', () => now);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = new URL(url).pathname;
+    const body = Object.fromEntries(init.body ?? []);
+    requests.push({ path, body, authorization: init.headers?.Authorization });
+    return path === '/v1/models' ? catalog() : transport(path, body);
+  });
+  // Seed exactly the database and values written by the previous extension build.
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open('pi-browser-agent-subscription', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('subscription');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('subscription', 'readwrite');
+      const store = tx.objectStore('subscription');
+      store.put(hostId, 'host-id');
+      store.put(seed, 'credential');
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => { db.close(); resolve(); };
+    };
+  });
+  return { requests, advance(ms) { now += ms; } };
+}
+
+function launch(onStop = () => {}) {
+  const tabs = [];
+  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, () => {}, onStop);
+  return { subscription, tabs };
+}
+
+test('subscription merges renewal callers and restores the committed rotation for the next renewal', { timeout: 5000 }, async t => {
+  const exchange = Promise.withResolvers();
+  const { requests, advance } = await setup(t, (_path, { refresh_token }) => refresh_token === legacy.refresh ? exchange.promise : rotated(2));
+  const { subscription } = launch();
+  let committed = false;
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype, 'put', function (value, key) {
+    if (value.refresh === 'fixture-refresh-1') this.transaction.addEventListener('complete', () => { committed = true; });
+    return put.call(this, value, key);
+  });
+  await subscription.restore();
+  const pending = [subscription.getAccessToken(), subscription.getAccessToken()];
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], { path: '/api/accounts/oauth/token', authorization: undefined,
+    body: { grant_type: 'refresh_token', client_id: legacy.clientId, refresh_token: legacy.refresh, resource: 'https://api.openai.com/v1' } });
+  exchange.resolve(rotated(1));
+  assert.deepEqual(await Promise.all(pending), ['fixture-access-1', 'fixture-access-1']);
+  assert.equal(committed, true);
+
+  advance(3600000);
+  const { subscription: restored } = launch();
+  await restored.restore();
+  assert.equal(await restored.getAccessToken(), 'fixture-access-2');
+  const renewals = requests.filter(request => request.body.grant_type === 'refresh_token');
+  assert.deepEqual(renewals.map(request => request.body.refresh_token), ['fixture-refresh-0', 'fixture-refresh-1']);
+});
+
+test('subscription reports an aborted rotation write to all waiters and revokes the received replacement at sign-out', { timeout: 5000 }, async t => {
+  const { requests } = await setup(t, path => path.endsWith('/revoke') ? new Response(null) : rotated(1));
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype, 'put', function (value, key) {
+    const request = put.call(this, value, key);
+    if (value.refresh === 'fixture-refresh-1') request.addEventListener('success', () => this.transaction.abort());
+    return request;
+  });
+  let stopped = 0;
+  const { subscription } = launch(() => { stopped++; });
+  await subscription.restore();
+  await Promise.all([assert.rejects(subscription.getAccessToken(), /storage-failed/), assert.rejects(subscription.getAccessToken(), /storage-failed/)]);
+  assert.equal(subscription.view().notice, 'storage-failed');
+  assert.equal(requests.filter(request => request.path === '/v1/models').length, 0);
+  await subscription.signOut();
+  assert.equal(stopped, 1);
+  assert.deepEqual(subscription.view().signOut, { local: 'cleared', remote: 'revoked' });
+  assert.deepEqual(requests.at(-1).body, { token: 'fixture-refresh-1', client_id: legacy.clientId, token_type_hint: 'refresh_token' });
+  const { subscription: restored } = launch();
+  await restored.restore();
+  assert.deepEqual(restored.view().signOut, { local: 'cleared', remote: 'revoked' });
+  await assert.rejects(restored.getAccessToken(), /unavailable/);
+});
+
+test('subscription blocks access immediately on sign-out and revokes a refresh that completes during exit', { timeout: 5000 }, async t => {
+  const exchange = Promise.withResolvers();
+  const { requests } = await setup(t, path => path.endsWith('/revoke') ? new Response(null) : exchange.promise);
+  let stopped = false;
+  const { subscription } = launch(() => { stopped = true; });
+  await subscription.restore();
+  const waiting = assert.rejects(subscription.getAccessToken(), { name: 'AbortError' });
+  const exiting = subscription.signOut();
+  assert.equal(stopped, true);
+  await assert.rejects(subscription.getAccessToken(), /unavailable/);
+  await waiting;
+  assert.equal(subscription.view().signOut.local, 'pending');
+  exchange.resolve(rotated(1));
+  await exiting;
+  assert.deepEqual(subscription.view().signOut, { local: 'cleared', remote: 'revoked' });
+  assert.equal(requests.at(-1).body.token, 'fixture-refresh-1');
+  assert.equal(requests.filter(request => request.path === '/v1/models').length, 0);
+});
+
+test('subscription preserves credentials after temporary renewal failure and reuses the registration after definite rejection', { timeout: 5000 }, async t => {
+  let temporary = true;
+  await setup(t, () => temporary ? new Response(null, { status: 503 }) : Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  const { subscription } = launch();
+  await subscription.restore();
+  await assert.rejects(subscription.getAccessToken(), /refresh-failed/);
+  assert.equal(subscription.view().status, 'connected');
+  temporary = false;
+  const { subscription: restored } = launch();
+  await restored.restore();
+  await assert.rejects(restored.getAccessToken(), /refresh-invalid/);
+  assert.equal(restored.view().status, 'expired');
+  const clean = launch();
+  await clean.subscription.restore();
+  assert.equal(clean.subscription.view().status, 'expired');
+  await clean.subscription.signIn();
+  const params = new URL(clean.tabs[0].url).searchParams;
+  assert.equal(params.get('client_id'), legacy.clientId);
+  assert.equal(params.get('ext_agent_host_id'), hostId);
+  await clean.subscription.cancel();
+});
+
+test('subscription reports unknown revocation for a lost renewal and completes interrupted sign-out on restart', { timeout: 5000 }, async t => {
+  const revokeStarted = Promise.withResolvers();
+  const revoke = Promise.withResolvers();
+  const { requests } = await setup(t, async path => {
+    if (path.endsWith('/revoke')) { revokeStarted.resolve(); return revoke.promise; }
+    throw new TypeError('Fixture lost the renewal response');
+  });
+  const { subscription } = launch();
+  await subscription.restore();
+  await assert.rejects(subscription.getAccessToken(), /refresh-failed/);
+  const exiting = subscription.signOut();
+  await revokeStarted.promise;
+  assert.equal(requests.at(-1).body.token, legacy.refresh);
+  // The first instance is suspended in revocation. Only the already committed record is available to its replacement.
+  const { subscription: restored } = launch();
+  await restored.restore();
+  assert.deepEqual(restored.view().signOut, { local: 'cleared', remote: 'unconfirmed' });
+  await assert.rejects(restored.getAccessToken(), /unavailable/);
+  assert.equal(requests.filter(request => request.path.endsWith('/revoke')).length, 1);
+  revoke.resolve(new Response(null));
+  await exiting;
+  assert.deepEqual(subscription.view().signOut, { local: 'cleared', remote: 'unconfirmed' });
+  assert.equal((await credentialStore().read()).credential, undefined);
+});
+
+test('subscription retains the usage-disabled connection after cancelled and interrupted consent', { timeout: 5000 }, async t => {
+  await setup(t, () => assert.fail('Usage-disabled account must not send token requests'), { ...legacy, scope: ['openid'] });
+  const { subscription, tabs } = launch();
+  await subscription.restore();
+  assert.equal(subscription.view().status, 'missing-usage');
+  await subscription.signIn('enable-usage');
+  const params = new URL(tabs[0].url).searchParams;
+  assert.equal(params.get('client_id'), legacy.clientId);
+  assert.equal(params.get('prompt'), 'consent');
+  assert.ok(params.get('scope').split(' ').includes(planScope));
+  assert.equal(subscription.view().status, 'missing-usage');
+  await subscription.cancel();
+  assert.equal(subscription.view().notice, 'authorization-cancelled');
+
+  await subscription.signIn('enable-usage');
+  const { subscription: restored } = launch();
+  await restored.restore();
+  assert.equal(restored.view().status, 'missing-usage');
+  assert.equal(restored.view().authorizationNeedsConfirmation, true);
+  await restored.confirmAuthorizationClosed();
+  assert.equal(restored.view().authorizationNeedsConfirmation, false);
+  await subscription.cancel();
+});

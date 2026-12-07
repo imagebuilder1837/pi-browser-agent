@@ -13,14 +13,15 @@ import { createSubscription } from './subscription.ts';
 
 const connections = new Set<chrome.runtime.Port>();
 let run: RunView | undefined;
-let active: { id: string; controller: AbortController } | undefined;
+let active: { id: string; provider: string; controller: AbortController } | undefined;
 const subscription = createSubscription({
   open: request => serviceWorker({ kind: 'open-authorization', request }),
   close: attemptId => serviceWorker({ kind: 'close-authorization', attemptId }),
-}, publish);
+}, publish, () => stopProviderRuns(subscriptionProviderId));
 const configuration = configurationRuntime(rename => publish(rename));
 const ready = Promise.all([configuration.ready,
-  serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => {}).then(() => subscription.restore())]);
+  serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
+    .then(result => subscription.restore(result?.orphanClosed))]);
 
 function publish(providerRename?: ProviderRename) {
   const view = subscription.view();
@@ -43,6 +44,8 @@ chrome.runtime.onMessage.addListener((message: { to?: string; event?: Authorizat
 const invokeBrowserTool: InvokeBrowserTool = (name, args, signal) => new Promise(resolve => {
   const stopped = () => browserToolError('CANCELLED', 'Browser tool stopped.', 'unknown');
   if (signal.aborted) return resolve(stopped());
+  if (subscription.view().authorizationNeedsConfirmation) return resolve(browserToolError('AUTHORIZATION_INTERRUPTED',
+    'Close the previous ChatGPT authorization tab and confirm in Settings to resume browser tools.'));
   const port = chrome.runtime.connect({ name: browserToolPort });
   let finished = false;
   const cancel = () => finish(stopped());
@@ -63,14 +66,19 @@ const invokeBrowserTool: InvokeBrowserTool = (name, args, signal) => new Promise
   catch { finish(browserToolError('BROWSER_UNAVAILABLE', 'Browser tools disconnected.', 'unknown')); }
 });
 
+function stopRun(runId: string) {
+  if (active?.id !== runId || active.controller.signal.aborted) return;
+  run = { id: active.id, status: 'stopping' };
+  active.controller.abort();
+  publish();
+}
+
+function stopProviderRuns(provider: string) {
+  if (active?.provider === provider) stopRun(active.id);
+}
+
 async function panelCommand(command: PanelCommand) {
-  if (command.kind === 'stop') {
-    if (active?.id !== command.runId || active.controller.signal.aborted) return;
-    run = { id: active.id, status: 'stopping' };
-    active.controller.abort();
-    publish();
-    return;
-  }
+  if (command.kind === 'stop') return stopRun(command.runId);
   if (command.kind !== 'run' || active || typeof command.prompt !== 'string' || !command.prompt.trim()) return;
   const selection = modelSelection(command.modelId);
   const configured = configuration.current();
@@ -83,7 +91,7 @@ async function panelCommand(command: PanelCommand) {
   if (!model) { publish(); return; }
   const id = crypto.randomUUID();
   const controller = new AbortController();
-  active = { id, controller };
+  active = { id, provider: model.model.provider, controller };
   run = { id, status: 'running' };
   publish();
   const result = await runPrompt({ model, prompt: command.prompt, signal: controller.signal,
@@ -94,9 +102,11 @@ async function panelCommand(command: PanelCommand) {
 }
 
 function settingsCommand(command: SettingsCommand) {
-  if (command.kind === 'sign-in') return subscription.signIn();
+  if (command.kind === 'sign-in' || command.kind === 'enable-usage' || command.kind === 'switch-account') return subscription.signIn(command.kind);
   if (command.kind === 'cancel-sign-in') return subscription.cancel();
+  if (command.kind === 'confirm-authorization-closed') return subscription.confirmAuthorizationClosed();
   if (command.kind === 'load-models') return subscription.loadModels();
+  if (command.kind === 'sign-out') return subscription.signOut();
 }
 
 chrome.runtime.onConnect.addListener(port => {
