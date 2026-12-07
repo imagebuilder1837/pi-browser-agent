@@ -1,4 +1,5 @@
 import { panelPort, type PanelCommand, type Snapshot } from './extension-messages.ts';
+import { modelKey, modelSelection } from './model-options.ts';
 import { connect, element, text } from './ui.ts';
 
 const models = element<HTMLSelectElement>('model');
@@ -22,10 +23,13 @@ function controls() {
 }
 function render(next?: Snapshot) {
   snapshot = next;
-  const selected = models.value;
-  const options = next?.subscription.models ?? [];
-  models.replaceChildren(...options.map(model => new Option(model.name, model.id)));
-  if (options.some(model => model.id === selected)) models.value = selected;
+  const previous = modelSelection(models.value);
+  const rename = next?.providerRename;
+  const selected = previous && modelKey(rename?.from === previous.provider ? { ...previous, provider: rename.to } : previous);
+  const options = next?.modelOptions ?? [];
+  models.replaceChildren(...options.map(model => new Option(`${model.name} — ${model.providerName}` +
+    (model.provider === model.providerName ? '' : ` (${model.provider})`), modelKey(model))));
+  if (selected && options.some(model => modelKey(model) === selected)) models.value = selected;
   const run = next?.run;
   status.textContent = !next ? text.unavailable : run?.status ? text[run.status] :
     next.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;

@@ -24,3 +24,5 @@ signIn.onclick = () => send({ kind: 'sign-in' });
 cancel.onclick = () => send({ kind: 'cancel-sign-in' });
 models.onclick = () => send({ kind: 'load-models' });
 void connect(settingsPort, render).then(connection => { port = connection; });
+
+import './configuration-ui.ts';

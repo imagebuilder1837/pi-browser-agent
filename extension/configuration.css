@@ -1,0 +1,15 @@
+main > section { margin-top: 1.5rem; padding-top: 0.75rem; border-top: 1px solid GrayText; }
+main > section h3 { font-size: 1rem; }
+#general-fields, #provider-picker, #transfer-fields, .configuration-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#transfer-fields .actions + .actions { margin-top: 0.75rem; }
+#provider-select { width: auto; flex: 1; }
+.configuration-field input:not([type="checkbox"]), .configuration-field textarea, .configuration-field select {
+  font: inherit; width: 100%; box-sizing: border-box;
+}
+.configuration-field textarea { margin: 0; }
+.configuration-field [aria-invalid="true"] { outline: 2px solid currentColor; }
+.configuration-field small { display: block; overflow-wrap: anywhere; }
+.configuration-model { margin: 0.75rem 0; padding: 0 0.75rem 0.75rem; min-width: 0; }
+.configuration-model details, #model-services > details, #provider-edit > fieldset > .actions { margin-top: 0.75rem; }
+#transfer-result { overflow-wrap: anywhere; }
+EOF

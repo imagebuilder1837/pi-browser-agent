@@ -13,9 +13,9 @@ const en = {
   'token-exchange-failed': 'Unable to complete the ChatGPT authorization request.',
   'identity-failed': 'Unable to verify the ChatGPT identity.', 'storage-failed': 'Unable to access the saved subscription.',
   'models-failed': 'Unable to load subscription models. Try loading them again.', 'models-empty': 'The subscription returned no listed models.',
-  modelsLoading: 'Loading subscription models…', modelsNeeded: 'Connect your subscription and load models in Settings.',
+  modelsLoading: 'Loading subscription models…', modelsNeeded: 'Connect a subscription or configure a custom Provider in Settings.',
   prompt: 'Message', start: 'Run', stop: 'Stop', running: 'Running…', stopping: 'Stopping…', stopped: 'Stopped.',
-  completed: 'Completed.', failed: 'The Run failed. Check the subscription and selected model, then try again.',
+  completed: 'Completed.', failed: 'The Run failed. Check the selected model and its Provider, then try again.',
 };
 const zh: typeof en = {
   settings: '设置', chatgptSubscription: 'ChatGPT 订阅', chooseModel: '模型',
@@ -29,11 +29,11 @@ const zh: typeof en = {
   'token-exchange-failed': '无法完成 ChatGPT 授权请求。', 'identity-failed': '无法验证 ChatGPT 身份。',
   'storage-failed': '无法访问已保存的订阅。', 'models-failed': '无法加载订阅模型。请重试。',
   'models-empty': '订阅没有返回可显示的模型。',
-  modelsLoading: '正在加载订阅模型…', modelsNeeded: '请在设置中连接订阅并加载模型。',
+  modelsLoading: '正在加载订阅模型…', modelsNeeded: '请在设置中连接订阅或配置自定义 Provider。',
   prompt: '消息', start: '运行', stop: '停止', running: '正在运行…', stopping: '正在停止…', stopped: '已停止。',
-  completed: '已完成。', failed: '运行失败。请检查订阅和所选模型后重试。',
+  completed: '已完成。', failed: '运行失败。请检查所选模型及其 Provider 后重试。'
 };
-const chinese = /^zh\b/i.test(chrome.i18n.getUILanguage());
+export const chinese = /^zh\b/i.test(chrome.i18n.getUILanguage());
 export const text = chinese ? zh : en;
 document.documentElement.lang = chinese ? 'zh-CN' : 'en';
 for (const element of document.querySelectorAll<HTMLElement>('[data-text]')) {
@@ -44,7 +44,7 @@ export function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
 }
 
-export async function connect(name: string, render: (snapshot?: Snapshot) => void) {
+export async function connect<T = Snapshot>(name: string, render: (snapshot?: T) => void) {
   try {
     await serviceWorker({ kind: 'ensure-offscreen' });
     const port = chrome.runtime.connect({ name });
