@@ -6,13 +6,13 @@ import { browserEvent } from './support/browser-events.mjs';
 const url = 'http://127.0.0.1/actions';
 const pageId = 'epoch:8';
 
-function browserTools(onCommand = () => undefined) {
+function browserTools(onCommand = () => undefined, isActive = () => false) {
   const onEvent = browserEvent();
   const onDetach = browserEvent();
   const commands = [];
   const target = { tabId: 8 };
   const browser = {
-    tabs: { get: async () => ({ id: target.tabId, url }), onRemoved: browserEvent() },
+    tabs: { get: async () => ({ id: target.tabId, url, active: isActive() }), onRemoved: browserEvent() },
     debugger: {
       onEvent, onDetach, attach: async () => {}, detach: async () => {},
       async sendCommand(_target, name, params) {
@@ -68,8 +68,67 @@ test('a dialog opening during navigation preflight is reported without dispatchi
   assert.equal(receipt.when, 'during');
   assert.equal(receipt.progress, 'not_executed');
   assert.equal(receipt.type, 'confirm');
+  assert.equal(receipt.browserLimitation, undefined);
   assert.ok(!commands.includes('Page.navigate'));
   awaitingFrame.resolve();
+});
+
+test('pending beforeunload reports an inactive-to-active observation and dismissal preserves the selected tab', async () => {
+  const navigation = Promise.withResolvers();
+  let active = false;
+  const { invoke } = browserTools((name, params, emit) => {
+    if (name === 'Page.navigate') {
+      emit('Page.javascriptDialogOpening', { type: 'beforeunload', message: '' });
+      active = true;
+      return navigation.promise;
+    }
+    if (name === 'Page.handleJavaScriptDialog') {
+      assert.equal(params.accept, false);
+      emit('Page.javascriptDialogClosed', { result: false });
+      navigation.resolve({ errorText: 'net::ERR_ABORTED' });
+    }
+  }, () => active);
+  const signal = new AbortController().signal;
+  const pending = await invoke('navigate_page', { pageId, url }, signal);
+  assert.equal(pending.status, 'dialog_pending');
+  assert.equal(pending.type, 'beforeunload');
+  assert.equal(pending.browserLimitation.code, 'EDGE_BEFOREUNLOAD_MAY_ACTIVATE_TAB');
+  assert.match(pending.browserLimitation.message, /Edge may activate/);
+  assert.equal(pending.browserLimitation.tabActivation, 'inactive_to_active');
+  const dismissed = await invoke('handle_dialog', { pageId, dialogId: pending.dialogId, action: 'dismiss' }, signal);
+  assert.equal(dismissed.status, 'ok');
+  assert.equal(dismissed.browserLimitation.code, pending.browserLimitation.code);
+  assert.equal(dismissed.browserLimitation.tabActivation, 'not_observed');
+});
+
+test('automatic beforeunload response reports the platform limit even without a confirmed tab switch', async () => {
+  for (const activity of ['unchanged', 'unavailable']) {
+    const navigation = Promise.withResolvers();
+    let answered = false;
+    const { invoke } = browserTools((name, params, emit) => {
+      if (name === 'Page.navigate') {
+        emit('Page.javascriptDialogOpening', { type: 'beforeunload', message: '' });
+        return navigation.promise;
+      }
+      if (name === 'Page.handleJavaScriptDialog') {
+        assert.equal(params.accept, true);
+        answered = true;
+        emit('Page.javascriptDialogClosed', { result: true });
+        emit('Page.frameNavigated', { frame: { id: 'main', loaderId: 'next', url: `${url}?next` } });
+        emit('Page.lifecycleEvent', { name: 'DOMContentLoaded', loaderId: 'next' });
+        navigation.resolve({ loaderId: 'next' });
+      }
+    }, () => {
+      if (answered && activity === 'unavailable') throw new Error('Tab activity unavailable');
+      return false;
+    });
+    const receipt = await invoke('navigate_page', { pageId, url: `${url}?next`, handleBeforeUnload: 'accept' }, new AbortController().signal);
+    assert.equal(receipt.status, 'ok');
+    assert.equal(receipt.navigation.status, 'committed');
+    assert.equal(receipt.readiness.status, 'ready');
+    assert.equal(receipt.browserLimitation.code, 'EDGE_BEFOREUNLOAD_MAY_ACTIVATE_TAB');
+    assert.equal(receipt.browserLimitation.tabActivation, activity === 'unavailable' ? 'unknown' : 'not_observed');
+  }
 });
 
 test('cancellation before dispatch issues no browser command', async () => {

@@ -1,4 +1,4 @@
-import { BrowserAction, cdpPages, PendingDialog, ToolFailure, type Debugger } from './browser-cdp.ts';
+import { BrowserAction, cdpPages, PendingDialog, ToolFailure, untilAbort, type Debugger } from './browser-cdp.ts';
 import { browserToolDescriptions, browserToolError, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
 import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './browser-elements.ts';
 import { dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './browser-input.ts';
@@ -110,6 +110,19 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
     let action: BrowserAction | undefined;
     let release: (() => void) | undefined;
     let pageId: string | undefined;
+    let activeAtStart: boolean | undefined;
+    const withBeforeUnload = async <T extends object | undefined>(receipt: T) => {
+      if (!action?.sawBeforeUnload || !action.page) return receipt;
+      const { budget, page } = action;
+      const activeAtReceipt = budget.aborted ? undefined : await untilAbort(browser.tabs.get(page.tabId), budget)
+        .then(tab => tab?.active, () => undefined);
+      return { ...receipt, browserLimitation: {
+        code: 'EDGE_BEFOREUNLOAD_MAY_ACTIVATE_TAB',
+        message: 'Edge may activate this tab to show a native beforeunload confirmation. The extension leaves the selected tab as is.',
+        tabActivation: activeAtStart === undefined || activeAtReceipt === undefined ? 'unknown' :
+          !activeAtStart && activeAtReceipt ? 'inactive_to_active' : 'not_observed',
+      } };
+    };
     try {
       if (!Object.hasOwn(browserToolDescriptions, name)) throw new ToolFailure('UNKNOWN_TOOL', 'Unknown browser tool.');
       const input = validate(name, args);
@@ -140,6 +153,7 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
         const created = await current.run(() => browser.tabs.create({ windowId: target, active: false, url: 'about:blank' }), 'create_tab');
         if (created?.id === undefined) throw new ToolFailure('TAB_ID_UNAVAILABLE', 'Edge did not identify the newly created tab.');
         tabId = created.id;
+        activeAtStart = created.active;
         pageId = id(tabId);
       } else {
         const suffix = input.pageId.slice(epoch.length + 1);
@@ -148,6 +162,7 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
         }
         tabId = Number(suffix);
         const tab = await ordinaryTab(tabId);
+        activeAtStart = tab.active;
         pageId = input.pageId;
         if (name === 'close_page') {
           const tabs = await current.run(() => browser.tabs.query({ windowId: tab.windowId }));
@@ -177,22 +192,23 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
       if (name === 'new_page' && (await current.run(authorizationTabIds)).has(tabId)) throw unavailable();
       if (name === 'navigate_page' || name === 'new_page') {
         const result = await navigate(current, { ...input, type: input.type ?? 'url' }, url => browser.tabs.update(tabId, { url }));
-        return { ...result, pageId };
+        return await withBeforeUnload({ ...result, pageId });
       }
       if (name === 'handle_dialog') {
         const dialog = link.page.dialog;
         if (!dialog || dialog.dialogId !== input.dialogId) throw new ToolFailure('STALE_DIALOG', 'The specified dialog is no longer open.');
         const accept = input.action === 'accept';
         if (input.promptText !== undefined && (!accept || dialog.type !== 'prompt')) throw invalid('Supply promptText when accepting a prompt.');
+        current.sawBeforeUnload = dialog.type === 'beforeunload';
         await current.command('Page.handleJavaScriptDialog', { accept, promptText: input.promptText }, 'answer_dialog');
-        return ok({ pageId, dialogId: dialog.dialogId, action: input.action });
+        return await withBeforeUnload(ok({ pageId, dialogId: dialog.dialogId, action: input.action }));
       }
       if (name === 'evaluate_script' && input.dialogAction !== undefined) {
         const response = input.dialogAction;
         current.answer = dialog => answer(response) ? { accept: response === 'accept' } : dialog.type === 'prompt'
           ? { accept: true, promptText: response } : undefined;
       }
-      return await current.watching(async () => {
+      const result = await current.watching(async () => {
         if (name === 'wait_for') {
           for (;;) {
             let doc: DocumentSession | undefined;
@@ -264,14 +280,16 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
           }
         } finally { doc.release(); }
       });
+      return await withBeforeUnload(result);
     } catch (error) {
       const known = { ...action?.details, ...(pageId ? { pageId } : {}), confirmed: [...(action?.confirmed ?? [])] };
-      if (error instanceof PendingDialog) return { status: 'dialog_pending', summary: error.message,
-        ...known, ...error.dialog, when: error.when, progress: action?.progress };
+      if (error instanceof PendingDialog) return await withBeforeUnload({ status: 'dialog_pending', summary: error.message,
+        ...known, ...error.dialog, when: error.when, progress: action?.progress });
       const code = signal.aborted ? 'CANCELLED' : action?.signal.aborted ? 'TIMEOUT' : error instanceof ToolFailure ? error.code : 'BROWSER_UNAVAILABLE';
       const message = code === 'CANCELLED' ? 'The browser tool was cancelled.' : code === 'TIMEOUT' ? 'The browser tool reached its deadline.' :
         error instanceof ToolFailure ? error.message : 'Edge did not confirm completion of the browser tool.';
-      return { ...browserToolError(code, message, action?.progress), ...known, ...(error instanceof ToolFailure ? error.details : {}) };
+      return await withBeforeUnload({ ...browserToolError(code, message, action?.progress), ...known,
+        ...(error instanceof ToolFailure ? error.details : {}) });
     } finally { release?.(); }
   };
 }

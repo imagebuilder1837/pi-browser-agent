@@ -17,15 +17,20 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     assert(receipt?.status === 'ok', `${at}: ${JSON.stringify(receipt)}`);
     return receipt;
   };
-  const focus = async (stage: string, active: number) => {
-    const observed = await chrome.runtime.sendMessage({ kind: 'observe-fixture-focus', windowId });
-    assert(observed.active === active && observed.focused, `${stage}: ${JSON.stringify(observed)}`);
+  let targetTabId: number | undefined;
+  const observeFocus = (stage?: string) => chrome.runtime.sendMessage({ kind: 'observe-fixture-focus', windowId, stage, targetTabId });
+  const focus = async (stage: string, active: number, requireWindowFocus = true) => {
+    const observed = await observeFocus(stage);
+    assert(observed.active === active && (!requireWindowFocus || observed.focused), `${stage}: ${JSON.stringify(observed)}`);
     stages.push({ stage, focused: observed.focused, expectedTabActive: true });
   };
+  const expectedActivations: { stage: string; tabId: number }[] = [];
+  const beforeUnloadStages: string[] = [];
   try {
     await focus('before', tabId);
     const opened = success(await call('new_page', { url: `${local}?actions-1` }), 'open');
     const { pageId } = opened;
+    const backgroundTabId = targetTabId = Number(pageId.split(':').at(-1));
     const args = { pageId };
     const evaluate = async (fn: string, extras = {}) => success(await call('evaluate_script', { ...args, function: fn, ...extras }), fn).value;
     const snapshot = async () => success(await call('take_snapshot', args), 'snapshot').snapshot as string;
@@ -35,7 +40,12 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
       assert(result, `missing ${title} in ${tree}`);
       return result!;
     };
-    const event = async (type: string, id: string) => (await evaluate('() => fixtureEvents')).find((item: any) => item.type === type && item.id === id && item.trusted);
+    const events = async (type: string, id: string) => (await evaluate('() => fixtureEvents')).filter((item: any) => item.type === type && item.id === id && item.trusted);
+    const singleClick = async (stage: string) => {
+      const clicks = await events('click', 'click');
+      assert(clicks.length === 1, `${stage}: expected one trusted click, got ${clicks.length}`);
+      return clicks[0];
+    };
     assert(opened.navigation.status === 'committed' && opened.readiness.status === 'ready', JSON.stringify(opened));
     const first = await snapshot();
     const click = uid(first, 'Snapshot target');
@@ -45,9 +55,7 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     const foreign = await call('click', { ...args, uid: click }, other);
     assert(foreign.code === 'STALE_REFERENCE', JSON.stringify(foreign));
     success(await call('click', { ...args, uid: click }), 'first cold click');
-    const firstClick = await event('click', 'click');
-    assert(firstClick, 'Cold page did not receive a trusted click');
-    stages.push({ stage: 'first click after new_page', event: firstClick });
+    stages.push({ stage: 'first click after new_page', event: await singleClick('Cold page') });
     await focus('after new page and click', tabId);
     success(await call('fill', { ...args, uid: uid(first, 'Fixture checkbox'), value: 'true' }), 'checkbox fill');
     assert(await evaluate('() => document.querySelector("#checked").checked'), 'Checkbox did not change');
@@ -59,15 +67,16 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     assert(await evaluate('() => document.querySelector("#text").value') === 'hello', 'Partial form did not keep confirmed first edit');
     success(await call('click', { ...args, uid: partial.candidates[1].uid }), 'choose specific duplicate');
     assert(await evaluate('() => document.querySelector("#choices").value') === 'two', 'Wrong duplicate selected');
-    const trustedInput = await event('input', 'text');
+    const [trustedInput] = await events('input', 'text');
     assert(trustedInput, 'Text fill did not deliver a trusted input');
     success(await call('press_key', { ...args, key: 'Control+A' }), 'select by chord');
     success(await call('type_text', { ...args, text: 'typed 文' }), 'typing');
     assert(await evaluate('() => document.querySelector("#text").value') === 'typed 文', 'Keyboard and typing did not replace text');
     success(await call('hover', { ...args, uid: uid(first, 'Hover target') }), 'scroll and hover');
-    const hover = await event('pointerover', 'hover');
-    assert(hover, 'Hover did not deliver a trusted pointerover');
-    stages.push({ stage: 'form and input', confirmedFields: partial.form.completed.length, key: await event('keydown', 'text'), hover, trustedInput });
+    const [hover] = await events('pointerover', 'hover');
+    const [key] = await events('keydown', 'text');
+    assert(hover && key, 'Expected trusted pointerover and keydown');
+    stages.push({ stage: 'form and input', confirmedFields: partial.form.completed.length, key, hover, trustedInput });
     success(await call('wait_for', { ...args, text: ['Hidden needle'] }), 'wait hidden');
     assert((await call('wait_for', { ...args, text: ['Hidden needle'], visible: true, timeout: 500 })).code === 'TIMEOUT', 'Hidden text matched visible wait');
     success(await call('wait_for', { ...args, text: ['Hover target'], visible: true }), 'wait offscreen visible');
@@ -78,9 +87,7 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     assert(stale.code === 'STALE_REFERENCE', JSON.stringify(stale));
     const after = uid(await snapshot(), 'Snapshot target');
     success(await call('click', { ...args, uid: after }), 'first post-navigation click');
-    const postNavigationClick = await event('click', 'click');
-    assert(postNavigationClick, 'New document did not receive a trusted first click');
-    stages.push({ stage: 'first click after navigation', event: postNavigationClick, init: moved.initScript });
+    stages.push({ stage: 'first click after navigation', event: await singleClick('Navigated page'), init: moved.initScript });
     success(await call('navigate_page', { ...args, type: 'reload', ignoreCache: true }), 'reload');
     assert(await evaluate('() => window.fixtureInit ?? null') === null, 'Init script leaked into independent reload');
     await focus('after navigation and tool input', tabId);
@@ -96,32 +103,82 @@ async function run({ tabId, windowId, local }: { tabId: number; windowId: number
     const dialogs = JSON.parse(result.text);
     assert(dialogs.pending.status === 'dialog_pending' && dialogs.pending.when === 'during' && dialogs.replied.status === 'ok' &&
       dialogs.read.value === true && dialogs.automatic.value === 'fixture answer', JSON.stringify(dialogs));
+    for (const receipt of [dialogs.pending, dialogs.replied, dialogs.automatic]) assert(!receipt.browserLimitation, JSON.stringify(receipt));
     stages.push({ stage: 'Code Mode dialog continuation and automatic prompt answer', dialogs });
-    const leave = uid(await snapshot(), 'Snapshot target');
-    success(await call('click', { ...args, uid: leave }), 'beforeunload activation');
-    assert(await evaluate(`() => { addEventListener('beforeunload', event => { event.preventDefault(); event.returnValue = ''; }); return navigator.userActivation.hasBeenActive; }`), 'Trusted click did not activate the document');
-    const nextUrl = `${local}?actions-3`;
-    const leaving = await call('navigate_page', { ...args, url: nextUrl });
-    assert(leaving.status === 'dialog_pending' && leaving.when === 'during' && leaving.type === 'beforeunload', JSON.stringify(leaving));
-    success(await call('handle_dialog', { ...args, dialogId: leaving.dialogId, action: 'dismiss' }), 'stay on page');
-    assert(await evaluate('() => location.search') === '?actions-2', 'Dismissing beforeunload left the document');
-    const beforeUnload = success(await call('navigate_page', {
-      ...args, url: nextUrl, handleBeforeUnload: 'accept', initScript: 'window.leaveInit = true;',
-    }), 'beforeunload automatic');
-    assert(await evaluate('() => window.leaveInit') === true, 'Accepting beforeunload lost the init script');
-    stages.push({ stage: 'beforeunload automatic', receipt: beforeUnload });
-    await focus('after dialogs', tabId);
+    await focus('after ordinary dialogs', tabId, false);
     const foreground = success(await call('list_pages'), 'list').pages.find((tab: any) => tab.url === `${local}?foreground`);
     const visibility = success(await call('evaluate_script', { pageId: foreground.pageId, function: '() => document.body.innerText' }), 'foreground visibility').value;
     assert(visibility.includes('hidden: 0'), visibility);
-    const selected = success(await call('select_page', { ...args, bringToFront: true }), 'select');
-    const selectedId = Number(pageId.split(':').at(-1));
-    assert(selected.activation.status === 'confirmed' && selected.foreground.status === 'confirmed', JSON.stringify(selected));
-    await focus('after explicit select', selectedId);
-    success(await call('close_page', args), 'close');
+
+    const select = async (stage: string, id: string, selectedTabId: number, activeBefore: number) => {
+      await focus(stage, activeBefore, false);
+      assert(activeBefore !== selectedTabId, 'select_page must start with its target inactive');
+      const selected = success(await call('select_page', { pageId: id, bringToFront: true }), stage);
+      assert(selected.activation.status === 'confirmed' && selected.foreground.status === 'confirmed', JSON.stringify(selected));
+      expectedActivations.push({ stage, tabId: selectedTabId });
+      await focus(`after ${stage}`, selectedTabId);
+      stages.push({ stage: `${stage} receipt`, targetWasInactive: true, activation: selected.activation, foreground: selected.foreground });
+    };
+    const observeBeforeUnload = async (stage: string, receipt: any) => {
+      const { active } = await observeFocus();
+      assert(active === tabId || active === backgroundTabId, `Unexpected active tab during ${stage}: ${active}`);
+      const switched = active === backgroundTabId;
+      assert(receipt.browserLimitation?.code === 'EDGE_BEFOREUNLOAD_MAY_ACTIVATE_TAB' &&
+        receipt.browserLimitation.tabActivation === (switched ? 'inactive_to_active' : 'not_observed'), JSON.stringify(receipt));
+      beforeUnloadStages.push(stage);
+      if (switched) expectedActivations.push({ stage, tabId: backgroundTabId });
+      return active as number;
+    };
+    const leave = uid(await snapshot(), 'Snapshot target');
+    success(await call('click', { ...args, uid: leave }), 'beforeunload activation');
+    await singleClick('Arming beforeunload');
+    assert(await evaluate(`() => { addEventListener('beforeunload', event => { event.preventDefault(); event.returnValue = ''; }); return navigator.userActivation.hasBeenActive; }`), 'Trusted click did not activate the document');
+    const nextUrl = `${local}?actions-3`;
+    const pendingStage = 'beforeunload pending';
+    await focus(pendingStage, tabId, false);
+    const leaving = await call('navigate_page', { ...args, url: nextUrl });
+    assert(leaving.status === 'dialog_pending' && leaving.when === 'during' && leaving.type === 'beforeunload', JSON.stringify(leaving));
+    const activeWhilePending = await observeBeforeUnload(pendingStage, leaving);
+    await observeFocus('beforeunload dismiss');
+    const dismissed = success(await call('handle_dialog', { ...args, dialogId: leaving.dialogId, action: 'dismiss' }), 'stay on page');
+    assert(dismissed.browserLimitation?.code === leaving.browserLimitation.code && dismissed.browserLimitation.tabActivation === 'not_observed', JSON.stringify(dismissed));
+    const afterDismiss = await evaluate('() => location.search');
+    assert(afterDismiss === '?actions-2', 'Dismissing beforeunload left the document');
+    await focus('after beforeunload dismiss', activeWhilePending, false);
+    stages.push({ stage: 'beforeunload pending and dismissed', pending: leaving, dismissed, afterDismiss });
+    if (activeWhilePending === backgroundTabId) await select('explicit select before automatic answer', foreground.pageId, tabId, backgroundTabId);
+
+    const automaticStage = 'beforeunload automatic';
+    await focus(automaticStage, tabId, false);
+    const beforeUnload = success(await call('navigate_page', {
+      ...args, url: nextUrl, handleBeforeUnload: 'accept', initScript: 'window.leaveInit = true;',
+    }), automaticStage);
+    const activeAfterAutomatic = await observeBeforeUnload(automaticStage, beforeUnload);
+    assert(beforeUnload.navigation.status === 'committed' && beforeUnload.readiness.status === 'ready' &&
+      beforeUnload.initScript.execution === 'observed' && beforeUnload.initScript.cleanup === 'removed', JSON.stringify(beforeUnload));
+    assert(await evaluate('() => window.leaveInit') === true, 'Accepting beforeunload lost the init script');
+    await focus('after beforeunload automatic', activeAfterAutomatic, false);
+    stages.push({ stage: automaticStage, receipt: beforeUnload });
+    if (activeAfterAutomatic === tabId) await select('explicit select fixture page', pageId, backgroundTabId, tabId);
+    await select('explicit select before closing', foreground.pageId, tabId, backgroundTabId);
+    success(await call('close_page', args), 'close background tab');
     await focus('after close', tabId);
     assert((await call('take_snapshot', args)).code === 'PAGE_UNAVAILABLE', 'Closed tab ID remained usable');
-    evidence.ok = true;
   } catch (error) { evidence.error = error instanceof Error ? error.message : String(error); }
+  const trace = evidence.focusTrace = await chrome.runtime.sendMessage({ kind: 'finish-fixture-focus-trace', windowId });
+  if (!evidence.error) {
+    try {
+      const activations = trace.filter((entry: any) => entry.event === 'tab activated');
+      assert(activations.length === expectedActivations.length && expectedActivations.every(({ stage, tabId }, index) =>
+        activations[index].stage === stage && activations[index].tabId === tabId), `Unexpected activation sequence: ${JSON.stringify(activations)}`);
+      for (const stage of beforeUnloadStages) {
+        const opening = trace.findIndex((entry: any) => entry.stage === stage && entry.event === 'native beforeunload opened');
+        const activation = trace.findIndex((entry: any) => entry.stage === stage && entry.event === 'tab activated');
+        const close = trace.findIndex((entry: any, index: number) => index > opening && entry.event === 'dialog closed');
+        assert(opening >= 0 && close > opening && (activation < 0 || (opening < activation && activation < close)), `Unexpected native dialog sequence: ${stage}`);
+      }
+      evidence.ok = true;
+    } catch (error) { evidence.error = error instanceof Error ? error.message : String(error); }
+  }
   await fetch(new URL('/edge-browser-tools-report', local), { method: 'POST', body: JSON.stringify(evidence) });
 }

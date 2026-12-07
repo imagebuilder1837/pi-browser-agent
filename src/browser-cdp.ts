@@ -128,6 +128,7 @@ export class BrowserAction {
   private pageSignal?: AbortSignal;
   private modalSignal?: AbortSignal;
   page?: CdpPage;
+  sawBeforeUnload = false;
   answer?: (dialog: Dialog) => DialogAnswer | undefined;
   readonly signal: AbortSignal;
   constructor(signal: AbortSignal) { this.signal = signal; }
@@ -155,7 +156,10 @@ export class BrowserAction {
   }
   checkDialog(when: PendingDialog['when'] = 'during') {
     if (this.activeModal) throw this.activeModal;
-    if (this.page?.dialog) throw new PendingDialog(this.page.dialog, when);
+    const dialog = this.page?.dialog;
+    if (!dialog) return;
+    this.sawBeforeUnload ||= dialog.type === 'beforeunload';
+    throw new PendingDialog(dialog, when);
   }
   async watching<T>(body: () => Promise<T>): Promise<T> {
     const page = this.page!;
@@ -166,6 +170,7 @@ export class BrowserAction {
     const listener = (method: string) => {
       if (method !== 'Page.javascriptDialogOpening' || this.budget.aborted) return;
       const dialog = page.dialog!;
+      this.sawBeforeUnload ||= dialog.type === 'beforeunload';
       const answer = this.answer?.(dialog);
       if (answer) {
         void this.run(() => page.send('Page.handleJavaScriptDialog', answer), 'answer_dialog').catch(error => interrupt.reject(error));
