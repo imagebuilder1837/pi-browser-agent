@@ -1,0 +1,15 @@
+{
+  "name": "pi-edge-reconnect-prototype",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-codemode": "1.8.0",
+    "quickjs-wasi": "3.6.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

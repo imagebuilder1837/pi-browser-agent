@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Pi 重连实验（临时）</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui; }
+  body { margin: 12px; }
+  h1 { font-size: 18px; }
+  button, select { margin: 3px 3px 3px 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  article { border: 1px solid GrayText; border-radius: 6px; padding: 8px; margin: 6px 0; }
+  textarea { box-sizing: border-box; width: 100%; min-height: 4em; margin-top: 4px; }
+  #status { min-height: 1.4em; }
+</style>
+<h1>Pi 重连实验（临时）</h1>
+<p>关掉最后一个侧栏后，同一个 QuickJS 运行还在推进吗？单独结束 Offscreen 后，又只能看到哪些已保存的状态？</p>
+<p id="identity"></p>
+<button data-start="A">启动 A（约 3 分钟）</button>
+<button data-start="B">启动 B（约 10 秒）</button>
+<section id="runs" aria-label="会话状态"></section>
+<label>输入归属 <select id="session"><option>A</option><option>B</option></select></label>
+<button id="stop">停止所选运行</button>
+<textarea id="draft" placeholder="只输入测试词：Enter → Steering；Alt+Enter → Follow-up；Alt+Q → 取回队列"></textarea>
+<button id="mark-ime">记录 IME 选词后的草稿</button>
+<p id="status" role="status"></p>
+<button id="mark-close">标记即将点侧栏 ×</button>
+<button id="drop">结束 Offscreen（仅本原型）</button>
+<button id="attach">连接／重新加载保存记录</button>
+<button id="export">导出实测 JSON</button>
+<script type="module" src="panel.js"></script>
+</html>

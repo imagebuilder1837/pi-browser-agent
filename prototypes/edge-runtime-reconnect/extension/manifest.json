@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Pi 重连实验（临时）",
+  "version": "0.1.0",
+  "permissions": [
+    "offscreen",
+    "sidePanel"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Pi 重连实验（临时）"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}
