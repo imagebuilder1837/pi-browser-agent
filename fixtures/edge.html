@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pi Background Read Fixture</title>
+</head>
+<body>
+  <main id="fixture"></main>
+  <script>
+    const fixture = document.getElementById('fixture');
+    if (location.search === '?target') {
+      document.title = 'Pi Background Target';
+      fixture.textContent = `PI-EDGE-${crypto.randomUUID()}`;
+    } else {
+      document.title = 'Pi Foreground Fixture';
+      let hidden = 0;
+      const show = () => { fixture.textContent = `Times this page became hidden: ${hidden}`; };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) hidden++; show(); });
+      show();
+    }
+  </script>
+</body>
+</html>

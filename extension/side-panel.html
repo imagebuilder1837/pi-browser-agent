@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pi Browser Agent</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="side-panel.js"></script>
+</head>
+<body>
+  <main>
+    <header class="actions"><h1>Pi Browser Agent</h1><button id="settings" data-text="settings">Settings</button></header>
+    <label for="model" data-text="chooseModel">Model</label>
+    <select id="model" disabled></select>
+    <label for="prompt" data-text="prompt">Message</label>
+    <textarea id="prompt" rows="5"></textarea>
+    <div class="actions">
+      <button id="start" data-text="start" disabled>Run</button>
+      <button id="stop" data-text="stop" disabled>Stop</button>
+    </div>
+    <p id="status" role="status"></p>
+    <article id="output" aria-live="polite"></article>
+  </main>
+</body>
+</html>

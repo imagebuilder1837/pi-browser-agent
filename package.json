@@ -1,0 +1,24 @@
+{
+  "name": "pi-browser-agent",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {"node": ">=22.19.0"},
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "jose": "6.3.0",
+    "quickjs-wasi": "3.6.2"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "devtools-protocol": "0.0.1763548",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}
