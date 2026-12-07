@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Pi Browser Agent — Code Mode Prototype",
+  "version": "0.1.0",
+  "action": {
+    "default_title": "Open Code Mode Prototype"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://auth.openai.com/*",
+    "https://api.openai.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' https://auth.openai.com https://api.openai.com"
+  }
+}

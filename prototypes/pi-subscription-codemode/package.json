@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "esbuild": "0.28.2"
+  }
+}

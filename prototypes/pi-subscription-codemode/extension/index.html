@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>一次性原型 · Pi 订阅工具往返</title>
+<style>
+  body { font: 16px/1.65 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+  button { font: inherit; margin-right: .5rem; }
+  pre { border: 1px solid #888; padding: .8rem; white-space: pre-wrap; }
+</style>
+<h1>一次性原型 · Pi 订阅工具往返</h1>
+<p>验证订阅模型能否调用本地 Code Mode，收到随机测试码，再原样回答。授权只在 OpenAI 页面完成；没有网页操作工具。</p>
+<button id="sign-in" type="button">Continue with ChatGPT</button>
+<button id="cancel" type="button" disabled>取消登录</button>
+<p>
+  <label for="model">订阅模型：</label>
+  <select id="model" disabled></select>
+  <button id="infer" type="button" disabled>验证 Code Mode 往返</button>
+</p>
+<pre id="live-status" aria-live="polite">等待授权</pre>
+<pre id="output" aria-label="脱敏验证记录" hidden></pre>
+<button id="revoke" type="button" disabled>撤销本次会话并清空令牌</button>
+<button id="preflight" type="button">本地预检（无订阅请求）</button>
+<script type="module" src="live.js"></script>
+</html>
