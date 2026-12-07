@@ -1,4 +1,5 @@
 import { panelPort, type PanelCommand, type Snapshot } from './extension-messages.ts';
+import { subscriptionText } from './subscription-text.ts';
 import { connect, element, text } from './ui.ts';
 
 const models = element<HTMLSelectElement>('model');
@@ -27,7 +28,9 @@ function render(next?: Snapshot) {
   models.replaceChildren(...options.map(model => new Option(model.name, model.id)));
   if (options.some(model => model.id === selected)) models.value = selected;
   const run = next?.run;
-  status.textContent = !next ? text.unavailable : run?.status ? text[run.status] :
+  const notice = next?.subscription.notice;
+  const accessFailed = notice === 'refresh-failed' || notice === 'refresh-invalid' || notice === 'storage-failed';
+  status.textContent = !next ? text.unavailable : run?.status === 'failed' && accessFailed ? subscriptionText[notice] : run?.status ? text[run.status] :
     next.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;
   output.textContent = run?.status === 'completed' ? run.text : '';
   controls();
