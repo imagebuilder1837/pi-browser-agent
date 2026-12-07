@@ -26,7 +26,7 @@ worker.onmessage = async ({ data }: MessageEvent<CodemodeRequest>) => {
         }),
       })),
     });
-    const result = await sandbox.execute(data.code);
+    const result = await sandbox.execute(data.code, { store: data.store });
     if (!result.ok) {
       send({ type: 'done', ok: false, text: `Code Mode ${result.error.kind}: ${result.error.message}` });
       return;
@@ -34,7 +34,7 @@ worker.onmessage = async ({ data }: MessageEvent<CodemodeRequest>) => {
     const returned = typeof result.value === 'string' ? result.value : JSON.stringify(result.value);
     const text = [...result.output.filter(item => item.type === 'text').map(item => item.text), returned]
       .filter(value => value !== undefined).join('\n');
-    send({ type: 'done', ok: true, text: text || 'Code Mode finished without text output.' });
+    send({ type: 'done', ok: true, text: text || 'Code Mode finished without text output.', storeWrites: result.storeWrites });
   } catch {
     send({ type: 'done', ok: false, text: 'Unable to execute Code Mode.' });
   } finally {

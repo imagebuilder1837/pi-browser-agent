@@ -3,28 +3,13 @@ import test from 'node:test';
 import { createBrowserTools } from '../src/browser-tools.ts';
 import { executeCode } from '../src/codemode.ts';
 import { runPrompt } from '../src/run.ts';
+import { answer, subscriptionFixture, toolCall } from './support/pi-responses.mjs';
 import { browserWorker } from './support/browser-worker.mjs';
 import { browserEvent } from './support/browser-events.mjs';
 
 const marker = 'fixture-only-marker-6f1';
 const target = 'http://127.0.0.1/target';
 const evaluate = '() => document.body.innerText';
-
-function sse(item) {
-  const events = [
-    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress',
-      ...(item.type === 'function_call' ? { arguments: '' } : { content: [] }) } },
-    { type: 'response.output_item.done', output_index: 0, item },
-    { type: 'response.completed', response: { id: 'resp_fixture', status: 'completed', output: [item] } },
-  ];
-  return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
-    headers: { 'Content-Type': 'text/event-stream' },
-  });
-}
-const answer = text => sse({ type: 'message', role: 'assistant', id: 'msg_fixture', status: 'completed',
-  content: [{ type: 'output_text', text, annotations: [] }] });
-const toolCall = code => sse({ type: 'function_call', name: 'codemode', id: 'fc_fixture',
-  call_id: 'call_original_fixture', status: 'completed', arguments: JSON.stringify({ code }) });
 
 function launch({ code, evaluatePage = async () => marker, signal = new AbortController().signal }) {
   const tabs = [
@@ -54,16 +39,15 @@ function launch({ code, evaluatePage = async () => marker, signal = new AbortCon
   };
   const invoke = createBrowserTools(browser, async () => new Set([11]), async () => 'epoch')({ sessionId: 'session', windowId: 1 });
   const requests = [];
-  const finished = runPrompt({ model: { id: 'gpt-6-luna', name: 'Fixture model' },
-    prompt: 'Read the marker from the background test page.', getAccessToken: async () => 'only-a-test-bearer',
-    signal, executeCode: (script, active) => executeCode(script, active, invoke, browserWorker),
-    transport: async (url, init) => {
-      const body = JSON.parse(init.body);
-      requests.push({ url: String(url), body });
-      if (requests.length === 1) return toolCall(code);
-      const { output } = body.input.find(item => item.type === 'function_call_output');
-      return answer(JSON.parse(output).value);
-    },
+  const model = subscriptionFixture(async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push({ url: String(url), body });
+    if (requests.length === 1) return toolCall(code);
+    const { output } = body.input.find(item => item.type === 'function_call_output');
+    return answer(JSON.parse(output).value);
+  });
+  const finished = runPrompt({ model, prompt: { role: 'user', content: 'Read the marker from the background test page.', timestamp: Date.now() },
+    signal, executeCode: (_callId, script, active) => executeCode(script, active, invoke, { spawn: browserWorker }),
   });
   return { finished, evaluations, requests };
 }

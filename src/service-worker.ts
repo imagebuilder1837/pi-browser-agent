@@ -37,7 +37,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onMessage.addListener((message: ServiceWorkerCommand & { to?: string }, sender, respond) => {
   if (message?.to !== 'service-worker' || sender.id !== chrome.runtime.id) return;
-  let task: Promise<void>;
+  let task: Promise<void | boolean>;
   if (message.kind === 'ensure-offscreen' && (sender.url === panelUrl || sender.url === settingsUrl)) task = ensureOffscreen();
   else if (sender.url === offscreenUrl) {
     if (message.kind === 'open-authorization') task = authorization.open(message.request);
@@ -45,7 +45,7 @@ chrome.runtime.onMessage.addListener((message: ServiceWorkerCommand & { to?: str
     else if (message.kind === 'close-orphaned-authorization') task = authorization.closeOrphan();
     else return;
   } else return;
-  void task.then(() => respond({ ok: true }), () => respond({ ok: false }));
+  void task.then(orphanClosed => respond({ ok: true, orphanClosed }), () => respond({ ok: false }));
   return true;
 });
 

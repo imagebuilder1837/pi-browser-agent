@@ -9,4 +9,4 @@ label { display: block; margin: 0.75rem 0 0.25rem; }
 select, textarea { width: 100%; box-sizing: border-box; }
 textarea { resize: vertical; margin-bottom: 0.75rem; }
 button, select, textarea { font: inherit; }
-#output { white-space: pre-wrap; overflow-wrap: anywhere; }
+#output, #queue { white-space: pre-wrap; overflow-wrap: anywhere; }
