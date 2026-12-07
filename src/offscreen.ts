@@ -13,8 +13,9 @@ const settings = new Set<chrome.runtime.Port>();
 const subscription = createSubscription({
   open: request => serviceWorker({ kind: 'open-authorization', request }),
   close: attemptId => serviceWorker({ kind: 'close-authorization', attemptId }),
-}, publish);
-const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => {}).then(() => subscription.restore());
+}, publish, () => { void sessions.stopProvider('openai'); });
+const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
+  .then(result => subscription.restore(result?.orphanClosed));
 const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
   resolveModel(ref) {
     if (ref.provider !== 'openai') return;
@@ -57,6 +58,8 @@ function invokeBrowserTool(origin: RunOrigin, name: BrowserToolName, args: unkno
   return new Promise<unknown>(resolve => {
     const stopped = () => browserToolError('CANCELLED', 'Browser tool stopped.', 'unknown');
     if (signal.aborted) return resolve(stopped());
+    if (subscription.view().authorizationNeedsConfirmation) return resolve(browserToolError('AUTHORIZATION_INTERRUPTED',
+      'Close the previous ChatGPT authorization tab and confirm in Settings to resume browser tools.'));
     const port = chrome.runtime.connect({ name: browserToolPort });
     let finished = false;
     const cancel = () => finish(stopped());
@@ -79,9 +82,11 @@ function invokeBrowserTool(origin: RunOrigin, name: BrowserToolName, args: unkno
 }
 
 function settingsCommand(command: SettingsCommand) {
-  if (command.kind === 'sign-in') return subscription.signIn();
+  if (command.kind === 'sign-in' || command.kind === 'enable-usage' || command.kind === 'switch-account') return subscription.signIn(command.kind);
   if (command.kind === 'cancel-sign-in') return subscription.cancel();
+  if (command.kind === 'confirm-authorization-closed') return subscription.confirmAuthorizationClosed();
   if (command.kind === 'load-models') return subscription.loadModels();
+  if (command.kind === 'sign-out') return subscription.signOut();
 }
 
 chrome.runtime.onConnect.addListener(port => {

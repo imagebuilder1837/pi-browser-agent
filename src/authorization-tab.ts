@@ -3,7 +3,7 @@ import { authorizationIssuer } from './openai-addresses.ts';
 export interface AuthorizationTabRequest { attemptId: string; redirect: string; url: string }
 export type AuthorizationEvent = { kind: 'authorization-closed'; attemptId: string } | {
   kind: 'authorization-callback'; attemptId: string; state: string | null; code: string | null;
-  clientId: string | null; denied: boolean;
+  clientId: string | null; ambiguousClientId?: boolean; denied: boolean;
 };
 
 interface AuthorizationTabState {
@@ -63,14 +63,19 @@ export function authorizationTabs(notify: (event: AuthorizationEvent) => void) {
       const params = candidate.searchParams;
       const one = (name: string) => params.getAll(name).length === 1 ? params.get(name) : null;
       notify({ kind: 'authorization-callback', attemptId: active.attemptId, state: one('state'),
-        code: one('code'), clientId: one('client_id'), denied: params.has('error') });
+        code: one('code'), clientId: one('client_id'), ambiguousClientId: params.getAll('client_id').length > 1,
+        denied: params.has('error') });
     }).catch(() => {});
   });
 
   return {
     // Keep retired IDs reserved for this browser session: a concurrent Tabs query can have seen the tab before removal.
     protectedIds: () => ordered(async () => new Set((await read()).reservedIds)),
-    closeOrphan: () => ordered(async () => close(await read())),
+    closeOrphan: () => ordered(async () => {
+      const state = await read();
+      await close(state);
+      return !!state.active;
+    }),
     close: (attemptId: string) => ordered(async () => {
       const state = await read();
       if (state.active?.attemptId === attemptId) await close(state);

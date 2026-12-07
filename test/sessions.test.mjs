@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { executeCode } from '../src/codemode.ts';
+import { sessionStore } from '../src/session-store.ts';
 import { createSessions } from '../src/sessions.ts';
 import { browserWorker } from './support/browser-worker.mjs';
 import { answer, subscriptionFixture, toolCall, toolCalls } from './support/pi-responses.mjs';
@@ -168,16 +170,25 @@ test('Alt+Q hands waiting text to the requesting panel only; disconnect leaves r
   assert.equal(host.requests.length, 1);
 });
 
-test('a failed tool transaction or Offscreen loss retains the last complete tool/store pair, distinct intent and start, and review text', { timeout: 10000 }, async () => {
+test('a failed tool transaction or Offscreen loss retains the last complete tool/store pair, distinct intent and start, and review text', { timeout: 10000 }, async t => {
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { delete globalThis.indexedDB; });
+  const put = IDBObjectStore.prototype.put;
+  t.mock.method(IDBObjectStore.prototype, 'put', function (row) {
+    const request = put.call(this, row);
+    if (row.store.fixture === 'uncommitted') request.addEventListener('success', () => this.transaction.abort());
+    return request;
+  });
   const writing = Promise.withResolvers();
-  const fail = Promise.withResolvers();
-  const storage = disk(async row => {
+  const attemptCommit = Promise.withResolvers();
+  const durable = sessionStore();
+  const storage = { ...durable, async save(row) {
     if (row.store.fixture === 'uncommitted') {
       writing.resolve();
-      await fail.promise;
-      throw new Error('Injected transaction abort');
+      await attemptCommit.promise;
     }
-  });
+    await durable.save(row);
+  } };
   const nextTools = Promise.withResolvers();
   let spawned = 0;
   const host = fixture(body => {
@@ -200,12 +211,13 @@ test('a failed tool transaction or Offscreen loss retains the last complete tool
   assert.equal(spawned, 2);
   assert.deepEqual(visibleTools(host.view(id)).map(tool => tool.status), ['succeeded', 'started', 'intent']);
 
-  // A replacement can only see durable data, even while the original transaction is unresolved.
+  // Simulate losing Offscreen at the transaction boundary, before its Run can record a terminal status.
   const recoveredStorage = disk();
   for (const row of await storage.load()) await recoveredStorage.save(row);
-  fail.resolve();
+  attemptCommit.resolve();
   const failed = await host.untilStatus(id, 'failed');
   assert.deepEqual(visibleTools(failed).map(tool => tool.status), ['succeeded', 'unknown', 'not-executed']);
+  assert.equal((await durable.load())[0].store.fixture, 'committed');
   assert.equal(host.requests.length, 2);
   assert.equal(spawned, 2);
 

@@ -1,8 +1,9 @@
 import { panelPort, type PanelCommand, type PanelMessage } from './extension-messages.ts';
 import type { ModelRef } from './session-store.ts';
-import { connect, element, text } from './ui.ts';
+import { subscriptionText } from './subscription-text.ts';
+import { chinese, connect, element, text } from './ui.ts';
 
-const labels = document.documentElement.lang === 'zh-CN' ? {
+const labels = chinese ? {
   sessions: '会话', create: '新会话', unnamed: '会话', you: '你', assistant: '助手',
   interrupted: '运行已中断。', unavailableModel: '不可用', review: '待检查／重发', toDraft: '带回草稿',
   waiting: '待发送', taken: 'Pi 已接手', returning: '待交回', steering: 'Steering（引导）', 'follow-up': 'Follow-up（后续）',
@@ -232,8 +233,11 @@ function renderSession() {
     models.value = selection;
   }
   const run = current?.run;
-  status.textContent = !snapshot ? text.unavailable : run?.status === 'interrupted' ? labels.interrupted : run ? text[run.status] :
-    snapshot.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;
+  const notice = snapshot?.subscription.notice;
+  const accessFailed = notice === 'refresh-failed' || notice === 'refresh-invalid' || notice === 'storage-failed';
+  status.textContent = !snapshot ? text.unavailable : run?.status === 'interrupted' ? labels.interrupted :
+    run?.status === 'failed' && current?.model?.provider === 'openai' && accessFailed ? subscriptionText[notice] :
+      run ? text[run.status] : snapshot.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;
   output.replaceChildren();
   for (const entry of current?.history ?? []) {
     if (entry.text) addLine(output, `${labels[entry.role === 'user' ? 'you' : 'assistant']}: ${entry.text}`);

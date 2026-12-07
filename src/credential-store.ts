@@ -1,11 +1,24 @@
-export interface SubscriptionCredential {
+export interface SubscriptionRegistration {
+  clientId: string;
+  accountId: string;
+  email?: string;
+}
+
+export interface SubscriptionCredential extends SubscriptionRegistration {
   access: string;
   refresh?: string;
   scope: string[];
   expiresAt: number;
-  clientId: string;
-  accountId: string;
+  earliestRefreshAt?: number;
 }
+
+export type RevocationResult = 'revoked' | 'unconfirmed' | 'not-needed';
+
+// Active credentials retain the original v1 shape and key.
+export type SubscriptionRecord = SubscriptionCredential
+  | { state: 'relogin'; registration: SubscriptionRegistration }
+  | { state: 'signing-out'; registration: SubscriptionRegistration; credential?: SubscriptionCredential }
+  | { state: 'signed-out'; registration: SubscriptionRegistration; revocation: RevocationResult };
 
 export function credentialStore() {
   const database = new Promise<IDBDatabase>((resolve, reject) => {
@@ -27,7 +40,7 @@ export function credentialStore() {
     const db = await database;
     signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('subscription', 'readwrite');
+      const tx = db.transaction('subscription', 'readwrite', { durability: 'strict' });
       const abort = () => {
         try { tx.abort(); } catch { /* IndexedDB may already have settled the transaction. */ }
       };
@@ -35,12 +48,17 @@ export function credentialStore() {
       const settled = () => signal?.removeEventListener('abort', abort);
       tx.oncomplete = () => { settled(); resolve(); };
       tx.onabort = () => { settled(); reject(tx.error); };
-      tx.objectStore('subscription').put(value, key);
+      const records = tx.objectStore('subscription');
+      if (value === undefined) records.delete(key);
+      else records.put(value, key);
     });
   }
   return {
-    read: () => read<SubscriptionCredential>('credential'),
-    save: (value: SubscriptionCredential, signal: AbortSignal) => write('credential', value, signal),
+    read: () => read<SubscriptionRecord>('credential'),
+    save: (value: SubscriptionRecord, signal?: AbortSignal) => write('credential', value, signal),
+    authorizationPending: () => read<boolean>('authorization-pending'),
+    beginAuthorization: () => write('authorization-pending', true),
+    endAuthorization: () => write('authorization-pending', undefined),
     async hostId() {
       const existing = await read<string>('host-id');
       if (existing) return existing;
