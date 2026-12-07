@@ -7,9 +7,16 @@ export async function viewport(action: BrowserAction) {
 }
 
 type Point = { x: number; y: number };
+const capturePointerFrame = (action: BrowserAction) => action.command('Page.captureScreenshot', {
+  format: 'png', fromSurface: true, captureBeyondViewport: false,
+});
+
 export async function dispatchPointer(action: BrowserAction, point: Point, clicks: 0 | 1 | 2) {
   if (!clicks) {
-    await action.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, 'move_pointer');
+    const moved = action.command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, 'move_pointer');
+    // Hidden tabs can queue mouse movement until a frame is produced.
+    void capturePointerFrame(action).catch(() => {});
+    await moved;
     return;
   }
   for (let count = 1; count <= clicks; count++) {
@@ -28,7 +35,7 @@ export async function pointAt(doc: DocumentSession, node: { objectId: string }, 
   }
   await action.command('DOM.scrollIntoViewIfNeeded', { objectId: node.objectId }, 'scroll_to_element');
   // Edge may acknowledge input to a cold background document before its compositor can deliver it.
-  await action.command('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
+  await capturePointerFrame(action);
   const view = await viewport(action);
   const hit = await doc.call(function (this: Element, view: Protocol.Page.VisualViewport, click: boolean) {
     if (!this.isConnected || this.ownerDocument !== document) return { code: 'STALE_REFERENCE' };

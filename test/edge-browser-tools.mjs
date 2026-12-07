@@ -10,7 +10,7 @@ for (const file of ['offscreen.html', 'settings.html', 'side-panel.html', 'codem
 }
 const manifest = JSON.parse(await readFile('extension/manifest.json', 'utf8'));
 manifest.name += ' (local browser tool fixtures)';
-manifest.content_scripts = [{ matches: ['http://127.0.0.1/edge.html'], js: ['relay.js'] }];
+manifest.content_scripts = [{ matches: ['http://127.0.0.1/edge.html?foreground'], js: ['relay.js'] }];
 await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
 await writeFile(join(directory, 'relay.js'), `
   if (location.href === 'http://127.0.0.1:48719/edge.html?foreground')
