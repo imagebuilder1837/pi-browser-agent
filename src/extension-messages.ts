@@ -6,7 +6,7 @@ export type ServiceWorkerCommand = { kind: 'ensure-offscreen' | 'close-orphaned-
   | { kind: 'open-authorization'; request: AuthorizationTabRequest }
   | { kind: 'close-authorization'; attemptId: string };
 export type SettingsCommand = { kind: 'sign-in' | 'cancel-sign-in' | 'load-models' };
-export type PanelCommand = { kind: 'run'; modelId: string; prompt: string } | { kind: 'stop'; runId: string };
+export type PanelCommand = { kind: 'run'; modelId: string; prompt: string; windowId?: number } | { kind: 'stop'; runId: string };
 export type RunView = { id: string } & (RunResult | { status: 'running' | 'stopping' });
 export interface Snapshot { subscription: SubscriptionView; run?: RunView }
 export const browserToolPort = 'browser-tool';

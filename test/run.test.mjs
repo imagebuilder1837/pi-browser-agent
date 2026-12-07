@@ -4,6 +4,7 @@ import { createBrowserTools } from '../src/browser-tools.ts';
 import { executeCode } from '../src/codemode.ts';
 import { runPrompt } from '../src/run.ts';
 import { browserWorker } from './support/browser-worker.mjs';
+import { browserEvent } from './support/browser-events.mjs';
 
 const marker = 'fixture-only-marker-6f1';
 const target = 'http://127.0.0.1/target';
@@ -33,19 +34,25 @@ function launch({ code, evaluatePage = async () => marker, signal = new AbortCon
     { id: 12, windowId: 1, url: 'chrome-extension://example/settings.html', active: false },
     { id: 13, windowId: 1, url: 'http://127.0.0.1:50001/auth/callback', active: false },
   ];
-  const commands = [];
+  const evaluations = [];
+  const events = browserEvent();
   const browser = {
-    tabs: { query: async () => tabs, get: async id => tabs.find(tab => tab.id === id) },
+    tabs: { query: async () => tabs, get: async id => tabs.find(tab => tab.id === id), onRemoved: browserEvent() },
     debugger: {
-      attach: async ({ tabId }, version) => commands.push(['attach', tabId, version]),
+      attach: async () => {}, detach: async () => {}, onEvent: events, onDetach: browserEvent(),
       sendCommand: async ({ tabId }, name, params) => {
-        commands.push([name, tabId, params.expression]);
-        return { result: { type: 'string', value: await evaluatePage() } };
+        if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'doc', url: target } } };
+        if (name === 'Runtime.enable') events.emit({ tabId }, 'Runtime.executionContextCreated', {
+          context: { id: 1, uniqueId: 'target', auxData: { frameId: 'main', isDefault: true } },
+        });
+        if (name === 'Runtime.callFunctionOn') {
+          evaluations.push({ tabId, source: params.functionDeclaration });
+          return { result: { type: 'string', value: await evaluatePage() } };
+        }
       },
-      detach: async ({ tabId }) => commands.push(['detach', tabId]),
     },
   };
-  const invoke = createBrowserTools(browser, async () => new Set([11]));
+  const invoke = createBrowserTools(browser, async () => new Set([11]), async () => 'epoch')({ sessionId: 'session', windowId: 1 });
   const requests = [];
   const finished = runPrompt({ model: { id: 'gpt-6-luna', name: 'Fixture model' },
     prompt: 'Read the marker from the background test page.', getAccessToken: async () => 'only-a-test-bearer',
@@ -58,17 +65,16 @@ function launch({ code, evaluatePage = async () => marker, signal = new AbortCon
       return answer(JSON.parse(output).value);
     },
   });
-  return { finished, commands, requests };
+  return { finished, evaluations, requests };
 }
 
 const read = pageId => `tools.evaluate_script({pageId: ${pageId}, function: ${JSON.stringify(evaluate)}})`;
-const expectedCommands = [['attach', 8, '1.3'], ['Runtime.evaluate', 8, `(${evaluate})()`], ['detach', 8]];
 
 test('subscription Run uses only codemode to read a background page and replays the original call_id', async () => {
-  const { finished, commands, requests } = launch({ code: `
+  const { finished, evaluations, requests } = launch({ code: `
     const { pages } = await tools.list_pages();
     const selected = pages.find(page => !page.active && page.url === ${JSON.stringify(target)});
-    const protectedPage = await ${read(11)};
+    const protectedPage = await ${read('"epoch:11"')};
     const result = await ${read('selected.pageId')};
     return { ...result, listedPageIds: pages.map(page => page.pageId), protectedPage: protectedPage.code };
   ` });
@@ -90,17 +96,19 @@ test('subscription Run uses only codemode to read a background page and replays 
   const output = replay.body.input.find(item => item.type === 'function_call_output');
   assert.equal(output.call_id, 'call_original_fixture');
   assert.deepEqual(JSON.parse(output.output), {
-    status: 'ok', value: marker, listedPageIds: [3, 8], protectedPage: 'PAGE_UNAVAILABLE',
+    status: 'ok', value: marker, listedPageIds: ['epoch:3', 'epoch:8'], protectedPage: 'PAGE_UNAVAILABLE',
   });
-  assert.deepEqual(commands, expectedCommands);
+  assert.equal(evaluations.length, 1);
+  assert.equal(evaluations[0].tabId, 8);
+  assert.ok(evaluations[0].source.includes(evaluate));
 });
 
 test('stopping during CDP discards its late result and sends no further tool or model work', { timeout: 10000 }, async () => {
   const controller = new AbortController();
   const started = Promise.withResolvers();
   const pending = Promise.withResolvers();
-  const { finished, commands, requests } = launch({
-    code: `await ${read(8)}; return await ${read(8)};`, signal: controller.signal,
+  const { finished, evaluations, requests } = launch({
+    code: `await ${read('"epoch:8"')}; return await ${read('"epoch:8"')};`, signal: controller.signal,
     evaluatePage() { started.resolve(); return pending.promise; },
   });
   await started.promise;
@@ -108,6 +116,6 @@ test('stopping during CDP discards its late result and sends no further tool or 
   assert.deepEqual(await finished, { status: 'stopped' });
   pending.resolve('late-test-value');
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(commands, expectedCommands);
+  assert.equal(evaluations.length, 1);
   assert.equal(requests.length, 1);
 });

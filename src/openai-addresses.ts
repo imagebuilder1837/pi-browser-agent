@@ -1,6 +1,6 @@
 export const authorizationIssuer = 'https://auth.openai.com';
 export const subscriptionResource = 'https://api.openai.com/v1';
-const callbackPath = '/auth/callback';
+export const callbackPath = '/auth/callback';
 
 export function newCallbackAddress() {
   const port = 49152 + (crypto.getRandomValues(new Uint16Array(1))[0] & 16383);

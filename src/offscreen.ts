@@ -1,7 +1,7 @@
 import type { AuthorizationEvent } from './authorization-tab.ts';
-import { browserToolError, type InvokeBrowserTool } from './browser-tool-contract.ts';
+import { browserToolInvoker } from './browser-tool-client.ts';
 import { executeCode } from './codemode.ts';
-import { browserToolPort, panelPort, serviceWorker, settingsPort,
+import { panelPort, serviceWorker, settingsPort,
   type PanelCommand, type RunView, type SettingsCommand, type Snapshot } from './extension-messages.ts';
 import { runPrompt } from './run.ts';
 import { createSubscription } from './subscription.ts';
@@ -29,28 +29,7 @@ chrome.runtime.onMessage.addListener((message: { to?: string; event?: Authorizat
   void subscription.authorizationEvent(message.event);
 });
 
-const invokeBrowserTool: InvokeBrowserTool = (name, args, signal) => new Promise(resolve => {
-  const stopped = () => browserToolError('CANCELLED', 'Browser tool stopped.', 'unknown');
-  if (signal.aborted) return resolve(stopped());
-  const port = chrome.runtime.connect({ name: browserToolPort });
-  let finished = false;
-  const cancel = () => finish(stopped());
-  function finish(result: unknown) {
-    if (finished) return;
-    finished = true;
-    signal.removeEventListener('abort', cancel);
-    port.disconnect();
-    resolve(result);
-  }
-  signal.addEventListener('abort', cancel, { once: true });
-  port.onMessage.addListener(finish);
-  port.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError;
-    finish(browserToolError('BROWSER_UNAVAILABLE', 'Browser tools disconnected.', 'unknown'));
-  });
-  try { port.postMessage({ name, args }); }
-  catch { finish(browserToolError('BROWSER_UNAVAILABLE', 'Browser tools disconnected.', 'unknown')); }
-});
+const sessionId = crypto.randomUUID();
 
 async function panelCommand(command: PanelCommand) {
   if (command.kind === 'stop') {
@@ -68,8 +47,9 @@ async function panelCommand(command: PanelCommand) {
   active = { id, controller };
   run = { id, status: 'running' };
   publish();
+  const invoke = browserToolInvoker({ sessionId, windowId: command.windowId });
   const result = await runPrompt({ model, prompt: command.prompt, signal: controller.signal,
-    getAccessToken: subscription.getAccessToken, executeCode: (code, signal) => executeCode(code, signal, invokeBrowserTool) });
+    getAccessToken: subscription.getAccessToken, executeCode: (code, signal) => executeCode(code, signal, invoke) });
   active = undefined;
   run = { id, ...result };
   publish();

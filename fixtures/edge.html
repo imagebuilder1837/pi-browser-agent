@@ -11,6 +11,26 @@
     if (location.search === '?target') {
       document.title = 'Pi Background Target';
       fixture.textContent = `PI-EDGE-${crypto.randomUUID()}`;
+    } else if (location.search.startsWith('?actions')) {
+      document.title = 'Pi Background Actions';
+      fixture.innerHTML = `
+        <h1>Background actions ${location.search}</h1>
+        <button id="click">Snapshot target</button>
+        <input id="text" aria-label="Fixture text">
+        <label><input id="checked" type="checkbox"> Fixture checkbox</label>
+        <label>Fixture choices <select id="choices">
+          <option value="zero">Initial</option>
+          <optgroup label="First"><option value="one">Duplicate</option></optgroup>
+          <optgroup label="Second"><option value="two">Duplicate</option></optgroup>
+        </select></label>
+        <span hidden>Hidden needle</span>
+        <button id="hover" style="display:block;margin-top:120vh">Hover target</button>`;
+      window.fixtureEvents = [];
+      for (const type of ['click', 'dblclick', 'pointerover', 'keydown', 'input', 'change']) {
+        fixture.addEventListener(type, event => fixtureEvents.push({
+          type, id: event.target.id, trusted: event.isTrusted, key: event.key ?? null,
+        }));
+      }
     } else {
       document.title = 'Pi Foreground Fixture';
       let hidden = 0;

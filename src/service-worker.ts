@@ -1,5 +1,5 @@
 import { authorizationTabs } from './authorization-tab.ts';
-import { browserToolError } from './browser-tool-contract.ts';
+import { browserToolError, type BrowserToolContext, type BrowserToolName } from './browser-tool-contract.ts';
 import { createBrowserTools } from './browser-tools.ts';
 import { browserToolPort, type ServiceWorkerCommand } from './extension-messages.ts';
 
@@ -10,7 +10,17 @@ const panelUrl = chrome.runtime.getURL('side-panel.html');
 const authorization = authorizationTabs(event => {
   void chrome.runtime.sendMessage({ to: 'offscreen', event }).catch(() => {});
 });
-const browserTools = createBrowserTools(chrome, authorization.protectedIds);
+let epoch: Promise<string> | undefined;
+function browserEpoch() {
+  const key = 'browser-page-epoch';
+  return epoch ??= chrome.storage.session.get(key).then(async stored => {
+    if (typeof stored[key] === 'string') return stored[key];
+    const id = crypto.randomUUID();
+    await chrome.storage.session.set({ [key]: id });
+    return id;
+  }).catch(error => { epoch = undefined; throw error; });
+}
+const browserTools = createBrowserTools(chrome, authorization.protectedIds, browserEpoch);
 let creating: Promise<void> | undefined;
 
 async function ensureOffscreen() {
@@ -42,14 +52,20 @@ chrome.runtime.onMessage.addListener((message: ServiceWorkerCommand & { to?: str
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== browserToolPort || port.sender?.id !== chrome.runtime.id || port.sender.url !== offscreenUrl) return;
   const controller = new AbortController();
+  let invoked = false;
   port.onDisconnect.addListener(() => controller.abort());
-  port.onMessage.addListener(function invoke({ name, args }) {
-    port.onMessage.removeListener(invoke);
-    void browserTools(name, args, controller.signal).catch(() =>
-      browserToolError('BROWSER_UNAVAILABLE', 'Unable to complete the browser tool.', 'unknown')).then(result => {
-      if (!controller.signal.aborted) {
-        try { port.postMessage(result); } catch { /* The calling Run already disconnected. */ }
-      }
+  port.onMessage.addListener((message: { kind: 'cancel' } | {
+    kind: 'invoke'; context: BrowserToolContext; name: BrowserToolName; args: unknown;
+  }) => {
+    if (message.kind === 'cancel') { controller.abort(); return; }
+    if (invoked || message.kind !== 'invoke') return;
+    invoked = true;
+    const { context, name, args } = message;
+    const invocation = typeof context?.sessionId === 'string' && context.sessionId
+      ? browserTools(context)(name, args, controller.signal)
+      : Promise.resolve(browserToolError('INVALID_ARGUMENTS', 'A browser-tool Session is required.'));
+    void invocation.then(result => {
+      try { port.postMessage(result); } catch { /* The calling Run already disconnected. */ }
     });
   });
 });

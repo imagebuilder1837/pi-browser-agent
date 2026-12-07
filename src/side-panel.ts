@@ -36,6 +36,10 @@ function render(next?: Snapshot) {
 element('settings').onclick = () => { void chrome.runtime.openOptionsPage().catch(() => {}); };
 prompt.oninput = controls;
 models.onchange = controls;
-start.onclick = () => send({ kind: 'run', modelId: models.value, prompt: prompt.value });
+const panelWindow = chrome.windows.getCurrent().then(window => window.id, () => undefined);
+start.onclick = () => {
+  const modelId = models.value, draft = prompt.value;
+  void panelWindow.then(windowId => send({ kind: 'run', modelId, prompt: draft, windowId }));
+};
 stop.onclick = () => { if (snapshot?.run) send({ kind: 'stop', runId: snapshot.run.id }); };
 void connect(panelPort, render).then(connection => { port = connection; });
