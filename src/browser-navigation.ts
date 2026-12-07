@@ -13,8 +13,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
   const navigation = { status: 'not_executed', url: input.url };
   const readiness = { status: 'not_started' };
   Object.assign(action.details, { navigation, readiness });
-  action.checkDialog('before');
-  const original = await mainFrame(action);
+  let original: Protocol.Page.Frame | undefined;
   const frames = new Map<string, Protocol.Page.Frame>();
   const ready = new Set<string>();
   const same = new Set<string>();
@@ -43,6 +42,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
     }
   };
   const observe = (method: string, params: any) => {
+    if (!original) return;
     if (method === 'Page.frameNavigated') {
       const frame = params.frame as Protocol.Page.Frame;
       if (frame.parentId || frame.loaderId === original.loaderId) return;
@@ -69,6 +69,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
   page.listeners.add(observe);
   try {
     await action.watching(async () => {
+      original = await mainFrame(action);
       await action.command('Page.setLifecycleEventsEnabled', { enabled: true });
       let entry: Protocol.Page.NavigationEntry | undefined;
       if (input.type === 'back' || input.type === 'forward') {
@@ -80,8 +81,8 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
       if (script) {
         const source = `if (window === window.top && ['http:', 'https:'].includes(location.protocol) &&
           !(location.protocol === 'http:' && location.hostname === '127.0.0.1' && Number(location.port) >= 49152 && location.pathname === ${JSON.stringify(callbackPath)})) {
-          globalThis[${JSON.stringify(script.marker)}] = true;
           (0, eval)(${JSON.stringify(input.initScript)});
+          globalThis[${JSON.stringify(script.marker)}] = true;
         }`;
         await action.run(() => {
           registration = page.send('Page.addScriptToEvaluateOnNewDocument', { source });

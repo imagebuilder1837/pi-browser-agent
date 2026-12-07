@@ -17,11 +17,12 @@ function browserTools(onCommand = () => undefined) {
       onEvent, onDetach, attach: async () => {}, detach: async () => {},
       async sendCommand(_target, name, params) {
         commands.push(name);
-        if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'old', url } } };
+        const response = onCommand(name, params, emit);
+        if (name === 'Page.getFrameTree') return response ?? { frameTree: { frame: { id: 'main', loaderId: 'old', url } } };
         if (name === 'Runtime.enable') emit('Runtime.executionContextCreated', {
           context: { id: 1, uniqueId: 'main-context', auxData: { frameId: 'main', isDefault: true } },
         });
-        return onCommand(name, params, emit);
+        return response;
       },
     },
   };
@@ -52,6 +53,23 @@ test('navigation timeout preserves the committed document and attempts to remove
   assert.deepEqual(receipt.confirmed, ['register_init_script', 'request_navigation']);
   assert.deepEqual(receipt.initScript, { registration: 'registered', execution: 'unknown', cleanup: 'unknown' });
   assert.equal(await removed.promise, 'init');
+});
+
+test('a dialog opening during navigation preflight is reported without dispatching navigation', async () => {
+  const awaitingFrame = Promise.withResolvers();
+  const { invoke, commands } = browserTools((name, _params, emit) => {
+    if (name === 'Page.getFrameTree') {
+      emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?' });
+      return awaitingFrame.promise;
+    }
+  });
+  const receipt = await invoke('navigate_page', { pageId, url, timeout: 50 }, new AbortController().signal);
+  assert.equal(receipt.status, 'dialog_pending');
+  assert.equal(receipt.when, 'during');
+  assert.equal(receipt.progress, 'not_executed');
+  assert.equal(receipt.type, 'confirm');
+  assert.ok(!commands.includes('Page.navigate'));
+  awaitingFrame.resolve();
 });
 
 test('cancellation before dispatch issues no browser command', async () => {

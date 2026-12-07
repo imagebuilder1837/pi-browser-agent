@@ -17,7 +17,7 @@ await writeFile(join(directory, 'relay.js'), `
     chrome.runtime.sendMessage('start-browser-tool-fixture').then(result => {
       if (result !== true) fetch('/edge-browser-tools-report', { method: 'POST', body: JSON.stringify({ error: result }) });
     });`);
-await build({ bundle: true, format: 'esm', platform: 'browser', target: 'chrome138', outdir: directory, entryPoints: {
+await build({ bundle: true, format: 'esm', platform: 'browser', target: 'chrome138', minify: true, outdir: directory, entryPoints: {
   'service-worker': 'test/support/edge-browser-tools-service-worker.ts',
   offscreen: 'test/support/edge-browser-tools-offscreen.ts',
 } });
