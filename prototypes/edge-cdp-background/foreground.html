@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>A · Edge 后台 CDP 实验</title>
+<style>
+  body { font: 1rem/1.5 system-ui, sans-serif; margin: 2rem; }
+  button { padding: .6em 1em; } pre { white-space: pre-wrap; }
+</style>
+<h1>A · Edge 后台 CDP 实验</h1>
+<p>在 A 保持前台时，扩展能否读取和操作后台 B？本实验只访问两个本地测试页。扩展会创建 B；网页主动请求焦点的实验单独在最后运行。</p>
+<p>请先确保这个测试窗口在最前面，再运行。直到完成，请留在 A、不要切标签页或切窗口，也不要手动处理确认框。观察 Edge 是否自行切到 B、出现确认框或调试提示。</p>
+<button id="run" disabled>运行后台实验</button>
+<pre id="report" aria-live="polite">等待测试扩展。若按钮一直不可用，请确认已加载扩展，然后刷新本页。</pre>
+</html>

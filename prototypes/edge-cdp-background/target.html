@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>B · disposable fixture</title>
+<style>
+  body { margin: 24px; font: 16px system-ui; }
+  #marker { position: fixed; left: 246px; top: 168px; width: 38px; height: 30px; padding: 0; border: 0; background: #fd02ea; }
+  #result { margin-top: 145px; }
+</style>
+<body>
+<h1 id="label"></h1>
+<input id="text" aria-label="Test input">
+<button id="snapshot">Snapshot target</button>
+<button id="dialog">Ask confirmation</button>
+<button id="focus">Request window focus</button>
+<button id="marker" aria-label="Bright screenshot target"></button>
+<pre id="result"></pre>
+<script>
+  document.body.dataset.fixture = new URLSearchParams(location.search).get("doc") || "before";
+  document.querySelector("#label").textContent = "Fixture " + document.body.dataset.fixture;
+  const log = [];
+  const note = (type, details = {}) => {
+    log.push({type, ...details, visibility: document.visibilityState, focused: document.hasFocus()});
+    document.querySelector("#result").textContent = JSON.stringify(log, null, 2);
+  };
+  for (const event of ["focus", "blur"]) {
+    window.addEventListener(event, () => note(event));
+  }
+  document.addEventListener("visibilitychange", () => note("visibilitychange"));
+  document.querySelector("#text").oninput = event => note("input", {text: event.target.value, trusted: event.isTrusted});
+  for (const type of ["pointerdown", "pointerup", "click"]) {
+    document.addEventListener(type, event => note(type, {
+      target: event.target.id || event.target.tagName, x: event.clientX, y: event.clientY, trusted: event.isTrusted
+    }), {capture: true});
+  }
+  document.querySelector("#snapshot").onclick = () => note("snapshot action");
+  document.querySelector("#dialog").onclick = () => {
+    note("confirm entered");
+    note("confirm result", {accepted: confirm("B fixture confirms")});
+  };
+  document.querySelector("#focus").onclick = () => {
+    note("window.focus requested");
+    window.focus();
+  };
+  window.fixtureLog = log;
+  note("loaded");
+</script>
+</body>
+</html>

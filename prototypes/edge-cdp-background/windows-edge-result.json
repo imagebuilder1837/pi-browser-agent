@@ -1,0 +1,756 @@
+{
+  "environment": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "versions": [
+      {
+        "brand": "Chromium",
+        "version": "158.0.8127.89"
+      },
+      {
+        "brand": "Not.A/Brand",
+        "version": "24.0.0.0"
+      },
+      {
+        "brand": "Microsoft Edge",
+        "version": "158.0.4370.45"
+      }
+    ]
+  },
+  "states": [
+    {
+      "stage": "setup",
+      "at": "before creating B",
+      "ms": 1,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "setup",
+      "at": "before attach",
+      "ms": 17,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "setup",
+      "at": "after attach and load",
+      "ms": 56,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "readFillClick",
+      "at": "before",
+      "ms": 56,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "readFillClick",
+      "at": "after",
+      "ms": 1641,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "screenshot@1",
+      "at": "before",
+      "ms": 1642,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "screenshot@1",
+      "at": "after",
+      "ms": 18508,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "screenshot@1.25",
+      "at": "before",
+      "ms": 18509,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "screenshot@1.25",
+      "at": "after",
+      "ms": 48520,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "navigationStaleRef",
+      "at": "before",
+      "ms": 48521,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "navigationStaleRef",
+      "at": "after",
+      "ms": 50564,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "nativeConfirm",
+      "at": "before",
+      "ms": 50565,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "nativeConfirm",
+      "at": "dialog opening",
+      "ms": 50574,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "nativeConfirm",
+      "at": "while dialog pending",
+      "ms": 50889,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "nativeConfirm",
+      "at": "after",
+      "ms": 51104,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "pageRequestsFocus",
+      "at": "before",
+      "ms": 51105,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "pageRequestsFocus",
+      "at": "after",
+      "ms": 51634,
+      "active": "A",
+      "fixtureWindowFocused": true
+    },
+    {
+      "stage": "cleanup",
+      "at": "after detach",
+      "ms": 51635,
+      "active": "A",
+      "fixtureWindowFocused": true
+    }
+  ],
+  "activations": [],
+  "windowFocus": [],
+  "dialogEvents": [
+    {
+      "stage": "nativeConfirm",
+      "ms": 50568,
+      "event": "Page.javascriptDialogOpening",
+      "type": "confirm",
+      "fixtureMessage": true,
+      "hasBrowserHandler": true
+    },
+    {
+      "stage": "nativeConfirm",
+      "ms": 50889,
+      "event": "Page.javascriptDialogClosed",
+      "fixtureMessage": false,
+      "result": true
+    }
+  ],
+  "stages": {
+    "readFillClick": {
+      "before": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "before",
+        "focused": false,
+        "input": "",
+        "label": "Fixture before",
+        "visibility": "hidden"
+      },
+      "snapshot": {
+        "frameId": "4C1EA2D77A419B063A0E1B84F163583C",
+        "loaderId": "DC21976D9147E98AD5590FCA72913854",
+        "backendNodeId": 4
+      },
+      "css": {
+        "x": 254.29296875,
+        "y": 98.1875
+      },
+      "cdpPoint": {
+        "x": 254,
+        "y": 98
+      },
+      "hitTest": "snapshot",
+      "cold": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "text": "typed in background",
+            "trusted": true,
+            "type": "input",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "before",
+        "focused": true,
+        "input": "typed in background",
+        "label": "Fixture before",
+        "visibility": "hidden"
+      },
+      "afterScreenshot": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "text": "typed in background",
+            "trusted": true,
+            "type": "input",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "snapshot action",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "before",
+        "focused": true,
+        "input": "typed in background",
+        "label": "Fixture before",
+        "visibility": "hidden"
+      }
+    },
+    "screenshot@1": {
+      "zoom": 1,
+      "metrics": {
+        "cssHeight": 868,
+        "cssWidth": 1592,
+        "dpr": 2,
+        "scrollX": 0,
+        "scrollY": 0,
+        "vvScale": 1
+      },
+      "viewport": {
+        "clientHeight": 868,
+        "clientWidth": 1577,
+        "offsetX": 0,
+        "offsetY": 0,
+        "pageX": 0,
+        "pageY": 0,
+        "scale": 1,
+        "zoom": 1
+      },
+      "png": {
+        "width": 3184,
+        "height": 1736,
+        "x": 530,
+        "y": 366,
+        "markerPixels": 4560
+      },
+      "fullImageOverVisualViewport": {
+        "x": 2.019023462270133,
+        "y": 2
+      },
+      "css": {
+        "x": 265,
+        "y": 183
+      },
+      "markerCenterCSS": {
+        "x": 265,
+        "y": 183
+      },
+      "convertedHitTest": "marker",
+      "convertedClick": {
+        "focused": true,
+        "target": "marker",
+        "trusted": true,
+        "type": "click",
+        "visibility": "hidden",
+        "x": 265,
+        "y": 183
+      }
+    },
+    "screenshot@1.25": {
+      "zoom": 1.25,
+      "metrics": {
+        "cssHeight": 694,
+        "cssWidth": 1273,
+        "dpr": 2.5,
+        "scrollX": 0,
+        "scrollY": 0,
+        "vvScale": 1
+      },
+      "viewport": {
+        "clientHeight": 694.4000244140625,
+        "clientWidth": 1261.5999755859375,
+        "offsetX": 0,
+        "offsetY": 0,
+        "pageX": 0,
+        "pageY": 0,
+        "scale": 1,
+        "zoom": 1.25
+      },
+      "png": {
+        "width": 3184,
+        "height": 1736,
+        "x": 662,
+        "y": 457,
+        "markerPixels": 7125
+      },
+      "fullImageOverVisualViewport": {
+        "x": 2.523779376677003,
+        "y": 2.499999912103753
+      },
+      "css": {
+        "x": 265,
+        "y": 183
+      },
+      "markerCenterCSS": {
+        "x": 265,
+        "y": 183
+      },
+      "rawPixelHitTest": "result",
+      "rawPixelClick": {
+        "focused": true,
+        "target": "result",
+        "trusted": true,
+        "type": "click",
+        "visibility": "hidden",
+        "x": 662,
+        "y": 457
+      },
+      "convertedHitTest": "marker",
+      "convertedClick": {
+        "focused": true,
+        "target": "marker",
+        "trusted": true,
+        "type": "click",
+        "visibility": "hidden",
+        "x": 265,
+        "y": 183
+      }
+    },
+    "navigationStaleRef": {
+      "oldRef": {
+        "frameId": "4C1EA2D77A419B063A0E1B84F163583C",
+        "loaderId": "DC21976D9147E98AD5590FCA72913854",
+        "backendNodeId": 4
+      },
+      "newRef": {
+        "frameId": "4C1EA2D77A419B063A0E1B84F163583C",
+        "loaderId": "F87622E428A49D4F078288B4B99569E2",
+        "backendNodeId": 41
+      },
+      "staleClick": "STALE_REFERENCE",
+      "rawOldBackendId": {
+        "resolved": false,
+        "error": "Error: {\"code\":-32000,\"message\":\"Node with given id does not belong to the document\"}"
+      },
+      "afterOldRef": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "after",
+        "focused": false,
+        "input": "",
+        "label": "Fixture after",
+        "visibility": "hidden"
+      },
+      "freshRef": {
+        "css": {
+          "x": 256.6031303405762,
+          "y": 97.83750343322754
+        },
+        "cdpPoint": {
+          "x": 256,
+          "y": 97
+        },
+        "hitTest": "snapshot",
+        "cold": {
+          "events": [
+            {
+              "focused": false,
+              "type": "loaded",
+              "visibility": "hidden"
+            },
+            {
+              "focused": true,
+              "type": "focus",
+              "visibility": "hidden"
+            },
+            {
+              "focused": true,
+              "type": "focus",
+              "visibility": "hidden"
+            }
+          ],
+          "fixture": "after",
+          "focused": true,
+          "input": "",
+          "label": "Fixture after",
+          "visibility": "hidden"
+        },
+        "afterScreenshot": {
+          "events": [
+            {
+              "focused": false,
+              "type": "loaded",
+              "visibility": "hidden"
+            },
+            {
+              "focused": true,
+              "type": "focus",
+              "visibility": "hidden"
+            },
+            {
+              "focused": true,
+              "type": "focus",
+              "visibility": "hidden"
+            },
+            {
+              "focused": true,
+              "target": "snapshot",
+              "trusted": true,
+              "type": "pointerdown",
+              "visibility": "hidden",
+              "x": 254,
+              "y": 98
+            },
+            {
+              "focused": true,
+              "target": "snapshot",
+              "trusted": true,
+              "type": "pointerup",
+              "visibility": "hidden",
+              "x": 254,
+              "y": 98
+            },
+            {
+              "focused": true,
+              "target": "snapshot",
+              "trusted": true,
+              "type": "click",
+              "visibility": "hidden",
+              "x": 254,
+              "y": 98
+            },
+            {
+              "focused": true,
+              "type": "snapshot action",
+              "visibility": "hidden"
+            }
+          ],
+          "fixture": "after",
+          "focused": true,
+          "input": "",
+          "label": "Fixture after",
+          "visibility": "hidden"
+        }
+      }
+    },
+    "nativeConfirm": {
+      "css": {
+        "x": 371.3515625,
+        "y": 98.1875
+      },
+      "hitTest": "dialog",
+      "trigger": "completed",
+      "page": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "snapshot action",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "confirm entered",
+            "visibility": "hidden"
+          },
+          {
+            "accepted": true,
+            "focused": true,
+            "type": "confirm result",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "after",
+        "focused": true,
+        "input": "",
+        "label": "Fixture after",
+        "visibility": "hidden"
+      }
+    },
+    "pageRequestsFocus": {
+      "page": {
+        "events": [
+          {
+            "focused": false,
+            "type": "loaded",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "type": "focus",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "snapshot",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 254,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "snapshot action",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "dialog",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 371,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "confirm entered",
+            "visibility": "hidden"
+          },
+          {
+            "accepted": true,
+            "focused": true,
+            "type": "confirm result",
+            "visibility": "hidden"
+          },
+          {
+            "focused": true,
+            "target": "focus",
+            "trusted": true,
+            "type": "pointerdown",
+            "visibility": "hidden",
+            "x": 508,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "focus",
+            "trusted": true,
+            "type": "pointerup",
+            "visibility": "hidden",
+            "x": 508,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "target": "focus",
+            "trusted": true,
+            "type": "click",
+            "visibility": "hidden",
+            "x": 508,
+            "y": 98
+          },
+          {
+            "focused": true,
+            "type": "window.focus requested",
+            "visibility": "hidden"
+          }
+        ],
+        "fixture": "after",
+        "focused": true,
+        "input": "",
+        "label": "Fixture after",
+        "visibility": "hidden"
+      }
+    }
+  },
+  "foreground": [
+    {
+      "event": "start",
+      "visibility": "visible",
+      "focused": true
+    },
+    {
+      "event": "end",
+      "visibility": "visible",
+      "focused": true
+    }
+  ]
+}

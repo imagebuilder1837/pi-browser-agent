@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Pi Browser Agent – Background CDP (disposable)",
+  "version": "0.0.1",
+  "permissions": ["debugger"],
+  "background": { "service_worker": "runner.js" },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/foreground.html"],
+    "js": ["controller.js"]
+  }]
+}
