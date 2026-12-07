@@ -1,14 +1,14 @@
 import type { AuthorizationTabRequest } from './authorization-tab.ts';
-import type { RunResult } from './run.ts';
+import type { PanelReply, SessionView } from './sessions.ts';
+export type { PanelCommand } from './sessions.ts';
 import type { SubscriptionView } from './subscription.ts';
 
 export type ServiceWorkerCommand = { kind: 'ensure-offscreen' | 'close-orphaned-authorization' }
   | { kind: 'open-authorization'; request: AuthorizationTabRequest }
   | { kind: 'close-authorization'; attemptId: string };
 export type SettingsCommand = { kind: 'sign-in' | 'cancel-sign-in' | 'load-models' };
-export type PanelCommand = { kind: 'run'; modelId: string; prompt: string } | { kind: 'stop'; runId: string };
-export type RunView = { id: string } & (RunResult | { status: 'running' | 'stopping' });
-export interface Snapshot { subscription: SubscriptionView; run?: RunView }
+export interface Snapshot { subscription: SubscriptionView }
+export type PanelMessage = ({ kind: 'snapshot'; sessions: SessionView[] } & Snapshot) | PanelReply;
 export const browserToolPort = 'browser-tool';
 export const settingsPort = 'settings';
 export const panelPort = 'side-panel';

@@ -10,15 +10,25 @@
 <body>
   <main>
     <header class="actions"><h1>Pi Browser Agent</h1><button id="settings" data-text="settings">Settings</button></header>
+    <label for="session" id="session-label">Session</label>
+    <div class="actions">
+      <select id="session" disabled></select>
+      <button id="new-session" disabled>New session</button>
+    </div>
     <label for="model" data-text="chooseModel">Model</label>
     <select id="model" disabled></select>
     <label for="prompt" data-text="prompt">Message</label>
     <textarea id="prompt" rows="5"></textarea>
     <div class="actions">
       <button id="start" data-text="start" disabled>Run</button>
+      <button id="steering" hidden disabled>Steering</button>
+      <button id="follow-up" hidden disabled>Follow-up</button>
+      <button id="recall" hidden disabled>Return to draft (Alt+Q)</button>
       <button id="stop" data-text="stop" disabled>Stop</button>
     </div>
     <p id="status" role="status"></p>
+    <p id="problem" role="alert"></p>
+    <section id="queue" aria-live="polite"></section>
     <article id="output" aria-live="polite"></article>
   </main>
 </body>

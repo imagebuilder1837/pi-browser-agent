@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { executeCode } from '../src/codemode.ts';
+import { createSessions } from '../src/sessions.ts';
+import { browserWorker } from './support/browser-worker.mjs';
+import { answer, subscriptionFixture, toolCall, toolCalls } from './support/pi-responses.mjs';
+
+const originWindow = 32;
+const model = { provider: 'openai', id: 'gpt-6-luna' };
+const userTexts = body => body.input.filter(item => item.role === 'user')
+  .flatMap(item => typeof item.content === 'string' ? [item.content] : item.content.map(part => part.text));
+const toolResults = body => body.input.filter(item => item.type === 'function_call_output').map(item => item.output);
+const visibleTools = session => session.history.flatMap(entry => entry.tools ?? []);
+const waitFor = async predicate => {
+  while (true) {
+    const value = predicate();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+};
+
+function disk(beforeCommit) {
+  const rows = new Map();
+  return {
+    load: async () => structuredClone([...rows.values()]),
+    async save(row) {
+      await beforeCommit?.(row);
+      rows.set(row.id, structuredClone(row));
+    },
+  };
+}
+
+function fixture(transport, { storage = disk(), invoke = async () => ({}), spawn = browserWorker } = {}) {
+  let latest = [];
+  const requests = [];
+  const sessions = createSessions({ store: storage,
+    resolveModel: ref => subscriptionFixture((_url, init) => {
+      const body = JSON.parse(init.body);
+      requests.push({ ref, body });
+      return transport(body, ref);
+    }),
+    executeCode: (origin, code, signal, store) => executeCode(code, signal,
+      (name, args, active) => invoke(origin, name, args, active), { store, spawn }),
+    changed() { latest = sessions.views(); },
+  });
+  const view = id => sessions.views().find(item => item.id === id);
+  function panel() {
+    let connected = true;
+    const replies = [];
+    const connection = { send: message => { if (connected) replies.push(structuredClone(message)); }, connected: () => connected };
+    return {
+      replies,
+      initial: structuredClone(sessions.views()),
+      async disconnect() { connected = false; await sessions.disconnect(connection); },
+      command: (sessionId, command) => sessions.command({ ...command, sessionId }, connection),
+    };
+  }
+  return {
+    sessions, view, panel, requests,
+    initialSession: async () => { await sessions.ready; return sessions.views()[0].id; },
+    untilStatus: (id, status) => waitFor(() => latest.find(item => item.id === id && item.run?.status === status)),
+  };
+}
+
+const start = (panel, id, text, selection = model) => panel.command(id,
+  { kind: 'run', id: `id:${text}`, text, windowId: originWindow, model: selection });
+const queue = (panel, id, runId, text, kind) => panel.command(id,
+  { kind: 'queue', id: `id:${text}`, text, runId, queue: kind });
+
+test('a reconnect sees the same live Run; Pi sends Steering after tools and Follow-up at its idle boundary', { timeout: 10000 }, async () => {
+  const working = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const savingQueue = Promise.withResolvers();
+  const commitQueue = Promise.withResolvers();
+  const writingHistory = Promise.withResolvers();
+  const commitHistory = Promise.withResolvers();
+  const storage = disk(async row => {
+    if (row.queue.some(item => item.text === 'Steering input' && item.state === 'waiting')) {
+      savingQueue.resolve();
+      await commitQueue.promise;
+    }
+    if (row.history.some(item => item.message.content === 'Steering input')) {
+      writingHistory.resolve();
+      await commitHistory.promise;
+    }
+  });
+  const host = fixture(body => {
+    const users = userTexts(body);
+    if (users[0] === 'Independent Run') return answer('Independent answer');
+    if (!toolResults(body).length) return toolCall('return await tools.list_pages()');
+    return answer(users.at(-1) === 'Follow-up input' ? 'Follow-up answer' : 'Steered answer');
+  }, { storage, invoke(origin) { working.resolve(origin); return release.promise; } });
+  const id = await host.initialSession();
+  const firstPanel = host.panel();
+  await start(firstPanel, id, 'Read pages');
+  const runId = host.view(id).run.id;
+  assert.deepEqual(await working.promise, { sessionId: id, windowId: originWindow });
+  const enqueue = queue(firstPanel, id, runId, 'Steering input', 'steering');
+  await savingQueue.promise;
+  assert.deepEqual(host.view(id).queue, []);
+  assert.equal(firstPanel.replies.some(reply => reply.id === 'id:Steering input'), false);
+  commitQueue.resolve();
+  await enqueue;
+  assert.deepEqual(firstPanel.replies.at(-1), { kind: 'accepted', id: 'id:Steering input' });
+  await queue(firstPanel, id, runId, 'Follow-up input', 'follow-up');
+  await firstPanel.disconnect();
+  const secondPanel = host.panel();
+  const reattached = secondPanel.initial.find(item => item.id === id);
+  assert.deepEqual(reattached.run, { id: runId, status: 'running' });
+  assert.deepEqual(reattached.queue.map(item => item.text), ['Steering input', 'Follow-up input']);
+  assert.equal(visibleTools(reattached)[0].status, 'started');
+  await secondPanel.command(id, { kind: 'stop', runId: 'stale-run' });
+  await start(secondPanel, id, 'Duplicate Run');
+  assert.equal(secondPanel.replies.filter(reply => reply.kind === 'problem').length, 2);
+  await secondPanel.command('independent', { kind: 'create-session' });
+  await start(secondPanel, 'independent', 'Independent Run');
+  await host.untilStatus('independent', 'completed');
+  assert.equal(host.view(id).run.status, 'running');
+  release.resolve('browser result');
+  await writingHistory.promise;
+  assert.deepEqual(host.view(id).queue.map(item => item.state), ['taken', 'waiting']);
+  assert.equal(host.requests.length, 2);
+  const crashCopy = disk();
+  for (const row of await storage.load()) await crashCopy.save(row);
+  const recovered = fixture(() => { throw new Error('Unexpected automatic resume'); }, { storage: crashCopy });
+  await recovered.sessions.ready;
+  assert.deepEqual(recovered.view(id).queue.map(item => item.state), ['review', 'review']);
+  assert.deepEqual(recovered.view(id).history.filter(item => item.role === 'user').map(item => item.text), ['Read pages']);
+  commitHistory.resolve();
+  const complete = await host.untilStatus(id, 'completed');
+  assert.deepEqual(host.requests.map(({ body }) => userTexts(body)), [
+    ['Read pages'], ['Independent Run'], ['Read pages', 'Steering input'], ['Read pages', 'Steering input', 'Follow-up input'],
+  ]);
+  assert.deepEqual(toolResults(host.requests[2].body), ['browser result']);
+  assert.deepEqual(complete.queue, []);
+  assert.deepEqual(complete.history.filter(item => item.role === 'user').map(item => item.text),
+    ['Read pages', 'Steering input', 'Follow-up input']);
+});
+
+test('Alt+Q hands waiting text to the requesting panel only; disconnect leaves review text until a confirmed handoff', { timeout: 10000 }, async () => {
+  const release = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const host = fixture(() => { requested.resolve(); return release.promise; });
+  const id = await host.initialSession();
+  const first = host.panel();
+  const owner = host.panel();
+  await start(first, id, 'Outstanding model response');
+  await requested.promise;
+  const runId = host.view(id).run.id;
+  await queue(first, id, runId, 'Bring back first', 'follow-up');
+  await queue(owner, id, runId, 'Bring back second', 'steering');
+  await owner.command(id, { kind: 'recall', runId });
+  const handoff = owner.replies.find(reply => reply.kind === 'return');
+  assert.deepEqual(handoff.messages.map(item => item.text), ['Bring back first', 'Bring back second']);
+  assert.equal(first.replies.some(reply => reply.kind === 'return'), false);
+  await first.command(id, { kind: 'confirm-return', returnId: handoff.returnId });
+  assert.deepEqual(host.view(id).queue.map(item => item.state), ['returning', 'returning']);
+  await owner.disconnect();
+  assert.deepEqual(host.view(id).queue.map(item => item.state), ['review', 'review']);
+  const reopened = host.panel();
+  await reopened.command(id, { kind: 'return-to-draft', id: handoff.messages[0].id });
+  const retry = reopened.replies.find(reply => reply.kind === 'return');
+  await reopened.command(id, { kind: 'confirm-return', returnId: retry.returnId });
+  assert.deepEqual(host.view(id).queue.map(({ state, text }) => [state, text]), [['review', 'Bring back second']]);
+  assert.deepEqual(host.view(id).run, { id: runId, status: 'running' });
+  release.resolve(answer('Done'));
+  await host.untilStatus(id, 'completed');
+  assert.equal(host.requests.length, 1);
+});
+
+test('a failed tool transaction or Offscreen loss retains the last complete tool/store pair, distinct intent and start, and review text', { timeout: 10000 }, async () => {
+  const writing = Promise.withResolvers();
+  const fail = Promise.withResolvers();
+  const storage = disk(async row => {
+    if (row.store.fixture === 'uncommitted') {
+      writing.resolve();
+      await fail.promise;
+      throw new Error('Injected transaction abort');
+    }
+  });
+  const nextTools = Promise.withResolvers();
+  let spawned = 0;
+  const host = fixture(body => {
+    if (!toolResults(body).length) return toolCall('store("fixture", "committed"); return "first result"', 'first');
+    return nextTools.promise;
+  }, { storage, spawn() { spawned++; return browserWorker(); } });
+  const id = await host.initialSession();
+  const panel = host.panel();
+  await start(panel, id, 'Remember data');
+  await waitFor(() => host.requests.length === 2);
+  const oldRun = host.view(id).run.id;
+  await queue(panel, id, oldRun, 'Keep this after loss', 'follow-up');
+  await panel.command(id, { kind: 'recall', runId: oldRun });
+  await queue(panel, id, oldRun, 'Waiting when lost', 'follow-up');
+  nextTools.resolve(toolCalls([
+    ['store("fixture", "uncommitted"); return "uncommitted result"', 'second'],
+    ['return "never executed"', 'third'],
+  ]));
+  await writing.promise;
+  assert.equal(spawned, 2);
+  assert.deepEqual(visibleTools(host.view(id)).map(tool => tool.status), ['succeeded', 'started', 'intent']);
+
+  // A replacement can only see durable data, even while the original transaction is unresolved.
+  const recoveredStorage = disk();
+  for (const row of await storage.load()) await recoveredStorage.save(row);
+  fail.resolve();
+  const failed = await host.untilStatus(id, 'failed');
+  assert.deepEqual(visibleTools(failed).map(tool => tool.status), ['succeeded', 'unknown', 'not-executed']);
+  assert.equal(host.requests.length, 2);
+  assert.equal(spawned, 2);
+
+  const restored = fixture(body => toolResults(body).length === 3 ? toolCall('return load("fixture")', 'probe') : answer('Recovered'),
+    { storage: recoveredStorage });
+  await restored.sessions.ready;
+  const restoredPanel = restored.panel();
+  const recovered = restoredPanel.initial.find(item => item.id === id);
+  assert.deepEqual(recovered.run, { id: oldRun, status: 'interrupted' });
+  assert.deepEqual(visibleTools(recovered).map(tool => tool.status), ['succeeded', 'unknown', 'not-executed']);
+  assert.deepEqual(recovered.queue.map(({ text, state }) => [text, state]),
+    [['Keep this after loss', 'review'], ['Waiting when lost', 'review']]);
+  assert.equal(restored.requests.length, 0);
+  await start(restoredPanel, id, 'Read saved data');
+  const complete = await restored.untilStatus(id, 'completed');
+  assert.notEqual(complete.run.id, oldRun);
+  assert.deepEqual(visibleTools(complete).map(({ status, text }) => [status, text]),
+    [['succeeded', 'first result'], ['unknown', undefined], ['not-executed', undefined], ['succeeded', 'committed']]);
+  assert.match(toolResults(restored.requests[0].body)[1], /Result unknown/);
+  assert.match(toolResults(restored.requests[0].body)[2], /not executed/);
+  assert.deepEqual(userTexts(restored.requests[0].body), ['Remember data', 'Read saved data']);
+});
+
+test('a late Worker success after Provider stop cannot commit or trigger a request; the other Provider continues', { timeout: 10000 }, async () => {
+  const readyToDeliver = Promise.withResolvers();
+  const otherRequested = Promise.withResolvers();
+  const otherResponse = Promise.withResolvers();
+  const newRunStarted = Promise.withResolvers();
+  let spawnCount = 0;
+  const host = fixture((body, ref) => {
+    if (ref.provider === 'other') { otherRequested.resolve(); return otherResponse.promise; }
+    if (userTexts(body).at(-1) === 'Check after stop') {
+      newRunStarted.resolve(body);
+      return toolResults(body).length > 1 ? answer('checked') : toolCall('return load("late") ?? "empty after stop"', 'probe');
+    }
+    return toolCall('store("late", true); return "late Worker success"', 'late');
+  }, { spawn() {
+    const worker = browserWorker();
+    if (++spawnCount > 1) return worker;
+    const port = { postMessage: message => worker.postMessage(message), terminate: () => worker.terminate() };
+    worker.onmessage = event => {
+      if (event.data.type === 'done') readyToDeliver.resolve(() => port.onmessage(event));
+      else port.onmessage(event);
+    };
+    worker.onerror = error => port.onerror(error);
+    return port;
+  } });
+  const id = await host.initialSession();
+  const panel = host.panel();
+  await start(panel, id, 'Wait on Worker');
+  const late = await readyToDeliver.promise;
+  await queue(panel, id, host.view(id).run.id, 'Review after stop', 'steering');
+  await panel.command('different-provider', { kind: 'create-session' });
+  await start(panel, 'different-provider', 'Other provider', { ...model, provider: 'other' });
+  await otherRequested.promise;
+  await host.sessions.stopProvider('openai');
+  late();
+  const stopped = await host.untilStatus(id, 'stopped');
+  assert.deepEqual(stopped.queue.map(item => item.state), ['review']);
+  assert.deepEqual(visibleTools(stopped).map(item => item.status), ['unknown']);
+  assert.deepEqual(host.requests.map(request => request.ref.provider), ['openai', 'other']);
+  assert.equal(host.view('different-provider').run.status, 'running');
+  otherResponse.resolve(answer('other complete'));
+  await host.untilStatus('different-provider', 'completed');
+  await start(panel, id, 'Check after stop');
+  assert.deepEqual(userTexts(await newRunStarted.promise), ['Wait on Worker', 'Check after stop']);
+  const complete = await host.untilStatus(id, 'completed');
+  assert.equal(visibleTools(complete).at(-1).text, 'empty after stop');
+});

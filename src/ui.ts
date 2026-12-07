@@ -44,7 +44,7 @@ export function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
 }
 
-export async function connect(name: string, render: (snapshot?: Snapshot) => void) {
+export async function connect<T = Snapshot>(name: string, render: (snapshot?: T) => void) {
   try {
     await serviceWorker({ kind: 'ensure-offscreen' });
     const port = chrome.runtime.connect({ name });
