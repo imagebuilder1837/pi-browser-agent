@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { executeCode } from '../src/codemode.ts';
+import { credentialStore } from '../src/credential-store.ts';
 import { sessionStore } from '../src/session-store.ts';
 import { createSessions } from '../src/sessions.ts';
+import { createSubscription } from '../src/subscription.ts';
 import { browserWorker } from './support/browser-worker.mjs';
 import { answer, subscriptionFixture, toolCall, toolCalls } from './support/pi-responses.mjs';
 
@@ -116,7 +118,7 @@ test('a Run borrows subscription parameters without changing the selected ID, fr
     invoke() { working.resolve(); return release.promise; },
     subscriptionOptions(ref) {
       const option = { ...ref, name: 'New account model' };
-      return { option, available: [option, reference], online, getAccessToken: async () => token };
+      return { option, available: [option, reference], online, access: { getAccessToken: async () => token, assertCanRequest() {} } };
     },
   });
   const sessionId = await host.initialSession();
@@ -340,7 +342,7 @@ test('a failed tool transaction or Offscreen loss retains the last complete tool
   assert.deepEqual(userTexts(restored.requests[0].body), ['Remember data', 'Read saved data']);
 });
 
-test('a late Worker success after Provider stop cannot commit or trigger a request; the other Provider continues', { timeout: 10000 }, async () => {
+test('a late Worker success after explicit Stop cannot commit or trigger a request; the other Provider continues', { timeout: 10000 }, async () => {
   const readyToDeliver = Promise.withResolvers();
   const otherRequested = Promise.withResolvers();
   const otherResponse = Promise.withResolvers();
@@ -372,7 +374,7 @@ test('a late Worker success after Provider stop cannot commit or trigger a reque
   await panel.command('different-provider', { kind: 'create-session' });
   await start(panel, 'different-provider', 'Other provider', { ...model, provider: 'other' });
   await otherRequested.promise;
-  await host.sessions.stopProvider('openai');
+  await panel.command(id, { kind: 'stop', runId: host.view(id).run.id });
   late();
   const stopped = await host.untilStatus(id, 'stopped');
   assert.deepEqual(stopped.queue.map(item => item.state), ['review']);
@@ -385,4 +387,60 @@ test('a late Worker success after Provider stop cannot commit or trigger a reque
   assert.deepEqual(userTexts(await newRunStarted.promise), ['Wait on Worker', 'Check after stop']);
   const complete = await host.untilStatus(id, 'completed');
   assert.equal(visibleTools(complete).at(-1).text, 'empty after stop');
+});
+
+test('sign-out lets the current model and tools settle, then stops only the next subscription request', { timeout: 10000 }, async t => {
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { delete globalThis.indexedDB; });
+  await credentialStore().save({ accountId: 'fixture-account', clientId: 'fixture-client', access: 'fixture-access',
+    expiresAt: Number.MAX_SAFE_INTEGER, scope: ['chatgpt.tokens.use.direct'] });
+  const subscription = createSubscription({ async open() { assert.fail('Unexpected authorization'); }, async close() {} }, () => {});
+  await subscription.restore();
+  const storage = disk();
+  const working = Promise.withResolvers();
+  const releaseTool = Promise.withResolvers();
+  const finishModel = Promise.withResolvers();
+  const finishOther = Promise.withResolvers();
+  const host = fixture((body, ref) => {
+    if (ref.provider === 'other') return finishOther.promise;
+    if (userTexts(body)[0] === 'Finish current model') return finishModel.promise;
+    return toolCalls([
+      ['const result = await tools.list_pages(); store("after-exit", result); return result', 'first'],
+      ['return `Saved: ${load("after-exit")}`', 'second'],
+    ]);
+  }, { storage, subscriptionOptions: ref => ref.provider === model.provider ? { access: subscription.runAccess() } : undefined,
+    invoke(_origin, _name, _args, signal) { working.resolve(signal); return releaseTool.promise; } });
+  const id = await host.initialSession();
+  const panel = host.panel();
+  await start(panel, id, 'Complete current tools');
+  const toolSignal = await working.promise;
+  const runId = host.view(id).run.id;
+  await queue(panel, id, runId, 'Steering after the tool', 'steering');
+  await queue(panel, id, runId, 'Keep follow-up', 'follow-up');
+  await panel.command('natural', { kind: 'create-session' });
+  await start(panel, 'natural', 'Finish current model');
+  await panel.command('other', { kind: 'create-session' });
+  await start(panel, 'other', 'Other provider', { ...model, provider: 'other' });
+  await waitFor(() => host.requests.length === 3);
+
+  await subscription.signOut();
+  assert.equal(subscription.view().status, 'signed-out');
+  assert.equal(toolSignal.aborted, false);
+  assert.equal(host.view(id).run.status, 'running');
+  assert.equal(visibleTools(host.view(id))[0].status, 'started');
+  releaseTool.resolve('browser result');
+  finishModel.resolve(answer('natural completion'));
+  const stopped = await host.untilStatus(id, 'stopped');
+  assert.deepEqual(visibleTools(stopped).map(({ status, text }) => [status, text]),
+    [['succeeded', 'browser result'], ['succeeded', 'Saved: browser result']]);
+  const saved = (await storage.load()).find(row => row.id === id);
+  assert.equal(saved.store['after-exit'], 'browser result');
+  assert.deepEqual(stopped.history.filter(item => item.role === 'user').map(item => item.text),
+    ['Complete current tools', 'Steering after the tool']);
+  assert.deepEqual(stopped.queue.map(({ state, text }) => [state, text]), [['review', 'Keep follow-up']]);
+  assert.equal((await host.untilStatus('natural', 'completed')).history.at(-1).text, 'natural completion');
+  assert.equal(host.view('other').run.status, 'running');
+  finishOther.resolve(answer('other complete'));
+  await host.untilStatus('other', 'completed');
+  assert.equal(host.requests.length, 3);
 });

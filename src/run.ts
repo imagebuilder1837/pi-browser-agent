@@ -4,7 +4,7 @@ import { browserToolDescriptions } from './browser-tool-contract.ts';
 import type { CodemodeOutcome } from './codemode.ts';
 
 export type RunResult = { status: 'completed'; text: string } | { status: 'stopped' | 'failed' };
-export interface RunModel { model: Model<Api>; stream: StreamFn }
+export interface RunModel { model: Model<Api>; stream: StreamFn; stoppedAtRequest?(): boolean }
 export type QueueKind = 'steering' | 'follow-up';
 interface RunPrompt {
   model: RunModel;
@@ -18,6 +18,7 @@ interface RunPrompt {
 
 export async function runPrompt({ model, prompt, history = [], signal, takeMessages, onEvent, executeCode }: RunPrompt): Promise<RunResult> {
   if (signal.aborted) return { status: 'stopped' };
+  const stopped = () => signal.aborted || model.stoppedAtRequest?.();
   const tool: AgentTool = {
     name: 'codemode', label: 'Code Mode',
     description: ['Run an async JavaScript snippet in a sandbox. Use return to return a JSON value.',
@@ -48,11 +49,11 @@ export async function runPrompt({ model, prompt, history = [], signal, takeMessa
       signal.throwIfAborted();
       return model.stream(m, context, options);
     });
-    if (signal.aborted) return { status: 'stopped' };
+    if (stopped()) return { status: 'stopped' };
     const last = messages.findLast(message => message.role === 'assistant');
     if (last?.stopReason !== 'stop') return { status: 'failed' };
     return { status: 'completed', text: last.content.filter(item => item.type === 'text').map(item => item.text).join('') };
   } catch {
-    return { status: signal.aborted ? 'stopped' : 'failed' };
+    return { status: stopped() ? 'stopped' : 'failed' };
   }
 }

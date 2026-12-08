@@ -4,7 +4,9 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { credentialStore } from '../src/credential-store.ts';
 import { authorizationIssuer } from '../src/openai-addresses.ts';
+import { runPrompt } from '../src/run.ts';
 import { createSubscription } from '../src/subscription.ts';
+import { answer, subscriptionFixture } from './support/pi-responses.mjs';
 
 const planScope = 'chatgpt.tokens.use.direct';
 const legacy = { access: 'fixture-access-0', refresh: 'fixture-refresh-0', expiresAt: 10000, scope: [planScope],
@@ -50,11 +52,15 @@ async function setup(t, transport, seed = legacy) {
   return { requests, advance(ms) { now += ms; } };
 }
 
-function launch(onStop = () => {}, publish = () => {}) {
+function launch(publish = () => {}) {
   const tabs = [];
-  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, publish, onStop);
+  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, publish);
   return { subscription, tabs };
 }
+
+const run = model => runPrompt({ model, prompt: { role: 'user', content: 'Reply to fixture', timestamp: Date.now() },
+  signal: new AbortController().signal, executeCode() { assert.fail('Unexpected tool call'); } });
+const unexpectedModelResponse = () => answer('Unexpected model HTTP');
 
 test('subscription merges renewal callers and restores the committed rotation for the next renewal', { timeout: 5000 }, async t => {
   const exchange = Promise.withResolvers();
@@ -91,14 +97,12 @@ test('subscription reports an aborted rotation write to all waiters and revokes 
     if (value.refresh === 'fixture-refresh-1') request.addEventListener('success', () => this.transaction.abort());
     return request;
   });
-  let stopped = 0;
-  const { subscription } = launch(() => { stopped++; });
+  const { subscription } = launch();
   await subscription.restore();
   await Promise.all([assert.rejects(subscription.getAccessToken(), /storage-failed/), assert.rejects(subscription.getAccessToken(), /storage-failed/)]);
   assert.equal(subscription.view().notice, 'storage-failed');
   assert.equal(requests.filter(request => request.path === '/v1/models').length, 0);
   await subscription.signOut();
-  assert.equal(stopped, 1);
   assert.deepEqual(subscription.view().signOut, { local: 'cleared', remote: 'revoked' });
   assert.deepEqual(requests.at(-1).body, { token: 'fixture-refresh-1', client_id: legacy.clientId, token_type_hint: 'refresh_token' });
   const { subscription: restored } = launch();
@@ -107,17 +111,23 @@ test('subscription reports an aborted rotation write to all waiters and revokes 
   await assert.rejects(restored.getAccessToken(), /unavailable/);
 });
 
-test('subscription blocks access immediately on sign-out and revokes a refresh that completes during exit', { timeout: 5000 }, async t => {
+test('sign-out stops a model waiting for renewal and revokes the late replacement', { timeout: 5000 }, async t => {
+  const exchangeStarted = Promise.withResolvers();
   const exchange = Promise.withResolvers();
-  const { requests } = await setup(t, path => path.endsWith('/revoke') ? new Response(null) : exchange.promise);
-  let stopped = false;
-  const { subscription } = launch(() => { stopped = true; });
+  const { requests } = await setup(t, path => {
+    if (path.endsWith('/revoke')) return new Response(null);
+    exchangeStarted.resolve();
+    return exchange.promise;
+  });
+  const { subscription } = launch();
   await subscription.restore();
-  const waiting = assert.rejects(subscription.getAccessToken(), { name: 'AbortError' });
+  const waitingModel = run(subscriptionFixture(unexpectedModelResponse, { access: subscription.runAccess() }));
+  await exchangeStarted.promise;
+  const waitingToken = assert.rejects(subscription.getAccessToken(), /Subscription signed out/);
   const exiting = subscription.signOut();
-  assert.equal(stopped, true);
   await assert.rejects(subscription.getAccessToken(), /unavailable/);
-  await waiting;
+  await waitingToken;
+  assert.deepEqual(await waitingModel, { status: 'stopped' });
   assert.equal(subscription.view().signOut.local, 'pending');
   exchange.resolve(rotated(1));
   await exiting;
@@ -126,17 +136,39 @@ test('subscription blocks access immediately on sign-out and revokes a refresh t
   assert.equal(requests.filter(request => request.path === '/v1/models').length, 0);
 });
 
+test('an in-flight model network error remains failed after sign-out', { timeout: 5000 }, async t => {
+  await setup(t, path => {
+    assert.ok(path.endsWith('/revoke'));
+    return new Response(null);
+  }, { ...legacy, expiresAt: Number.MAX_SAFE_INTEGER });
+  const { subscription } = launch();
+  await subscription.restore();
+  const sent = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const pending = run(subscriptionFixture((_url, init) => {
+    sent.resolve(init.signal);
+    return response.promise;
+  }, { access: subscription.runAccess() }));
+  const signal = await sent.promise;
+  await subscription.signOut();
+  assert.equal(signal.aborted, false);
+  response.reject(new TypeError('Fixture network failure'));
+  assert.deepEqual(await pending, { status: 'failed' });
+});
+
 test('subscription preserves credentials after temporary renewal failure and reuses the registration after definite rejection', { timeout: 5000 }, async t => {
   let temporary = true;
   await setup(t, () => temporary ? new Response(null, { status: 503 }) : Response.json({ error: 'invalid_grant' }, { status: 400 }));
   const { subscription } = launch();
   await subscription.restore();
-  await assert.rejects(subscription.getAccessToken(), /refresh-failed/);
+  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: subscription.runAccess() })), { status: 'failed' });
+  assert.equal(subscription.view().notice, 'refresh-failed');
   assert.equal(subscription.view().status, 'connected');
   temporary = false;
   const { subscription: restored } = launch();
   await restored.restore();
-  await assert.rejects(restored.getAccessToken(), /refresh-invalid/);
+  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: restored.runAccess() })), { status: 'failed' });
+  assert.equal(restored.view().notice, 'refresh-invalid');
   assert.equal(restored.view().status, 'expired');
   const clean = launch();
   await clean.subscription.restore();
@@ -274,7 +306,7 @@ test('account and Pi model catalogs persist independent successes; failures keep
   assert.deepEqual(emptyRestored.parameterModels(), []);
 });
 
-test('a verified account switch forces both catalogs while keeping the old list until the new account succeeds', { timeout: 5000 }, async t => {
+test('a verified account switch blocks old model requests and keeps the old list until the new catalog succeeds', { timeout: 5000 }, async t => {
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = { ...await exportJWK(publicKey), kid: 'fixture-jwk' };
   const newCatalogStarted = Promise.withResolvers();
@@ -299,11 +331,19 @@ test('a verified account switch forces both catalogs while keeping the old list 
     return Response.json({ ...await rotated(1).json(), id_token: idToken });
   }, { ...legacy, expiresAt: Number.MAX_SAFE_INTEGER });
   const listUpdated = Promise.withResolvers();
-  const { subscription, tabs } = launch(undefined, () => {
+  const { subscription, tabs } = launch(() => {
     if (subscription.view().models[0]?.id === 'new-account-model') listUpdated.resolve();
   });
   await subscription.restore();
   await subscription.refreshModels();
+  const oldAccess = subscription.runAccess();
+  const preparing = Promise.withResolvers();
+  const releasePayload = Promise.withResolvers();
+  const oldModel = subscriptionFixture(unexpectedModelResponse, { access: oldAccess });
+  const pending = run({ ...oldModel, stream: (model, context, options) => oldModel.stream(model, context, {
+    ...options, async onPayload() { preparing.resolve(); await releasePayload.promise; },
+  }) });
+  await preparing.promise;
   await subscription.signOut();
   assert.deepEqual(subscription.view().models, []);
   await subscription.signIn('switch-account');
@@ -315,7 +355,11 @@ test('a verified account switch forces both catalogs while keeping the old list 
   await newCatalogStarted.promise;
   assert.equal(subscription.view().refreshingModels, true);
   assert.deepEqual(subscription.view().models.map(model => model.id), ['old-account-model']);
-  assert.equal(await subscription.getAccessToken(), 'fixture-access-1');
+  releasePayload.resolve();
+  assert.deepEqual(await pending, { status: 'stopped' });
+  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: oldAccess })), { status: 'stopped' });
+  assert.deepEqual(await run(subscriptionFixture((_url, init) => answer(new Headers(init.headers).get('authorization')),
+    { access: subscription.runAccess() })), { status: 'completed', text: 'Bearer fixture-access-1' });
   assert.deepEqual(requests.filter(request => request.path === '/v1/models').map(request => request.authorization),
     ['Bearer fixture-access-0', 'Bearer fixture-access-1']);
   assert.equal(requests.filter(request => request.path === piCatalogPath).length, 2);

@@ -42,6 +42,11 @@ interface Refresh {
   access?: Promise<string>;
 }
 type PendingSignOut = Extract<SubscriptionRecord, { state: 'signing-out' }>;
+export const subscriptionSignedOut = new Error('Subscription signed out');
+export interface SubscriptionRunAccess {
+  getAccessToken(): Promise<string>;
+  assertCanRequest(): void;
+}
 
 const base64Url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const secret = () => base64Url(crypto.getRandomValues(new Uint8Array(32)));
@@ -50,10 +55,11 @@ const registrationOf = ({ clientId, accountId, email }: SubscriptionRegistration
 export function createSubscription(tabs: {
   open(input: AuthorizationTabRequest): Promise<unknown>;
   close(attemptId: string): Promise<unknown>;
-}, publish: () => void, stopProviderRuns: () => void) {
+}, publish: () => void) {
   const store = credentialStore();
   const parameters = parameterCatalog(store, publish);
   let record: SubscriptionRecord | undefined;
+  let runAuthorization = new AbortController();
   let restored = false;
   let attempt: Attempt | undefined;
   let authorizationNeedsConfirmation = false;
@@ -138,6 +144,18 @@ export function createSubscription(tabs: {
         current.access = undefined;
       }).then(resolve, reject);
     });
+  }
+  function runAccess(): SubscriptionRunAccess {
+    // The captured authorization survives token rotation, but cannot be used after a new sign-in.
+    const signal = runAuthorization.signal;
+    function assertCanRequest() {
+      signal.throwIfAborted();
+      if (connectionStatus() !== 'connected') throw new Error('Subscription access is unavailable');
+    }
+    return { assertCanRequest, async getAccessToken() {
+      assertCanRequest();
+      return getAccessToken();
+    } };
   }
   function cancelModelRequest() {
     modelRequest?.abort();
@@ -248,6 +266,8 @@ export function createSubscription(tabs: {
       failure = 'storage-failed';
       await store.save(next, signal);
       record = next;
+      runAuthorization.abort(new Error('Subscription authorization changed'));
+      runAuthorization = new AbortController();
       cancelModelRequest();
       signOutRevocation = undefined;
       await finish(current);
@@ -268,7 +288,8 @@ export function createSubscription(tabs: {
     record = pending;
     signOutFailed = false;
     notice = undefined;
-    refresh?.writes.abort();
+    runAuthorization.abort(subscriptionSignedOut);
+    refresh?.writes.abort(subscriptionSignedOut);
     cancelModelRequest();
     signOutTask = (async () => {
       if (!signOutRevocation) {
@@ -280,13 +301,12 @@ export function createSubscription(tabs: {
       refreshUncertain = false;
       await clearSignedOut(pending, signOutRevocation);
     })().finally(() => { signOutTask = undefined; publish(); });
-    if (!existing) stopProviderRuns();
     publish();
     return signOutTask;
   }
 
   return {
-    view, getAccessToken, signIn, refreshModels, parameterModels: parameters.models, authorizationEvent, signOut,
+    view, getAccessToken, runAccess, signIn, refreshModels, parameterModels: parameters.models, authorizationEvent, signOut,
     async restore(orphanClosed = false) {
       try { record = await store.read(); restored = true; }
       catch { notice = 'storage-failed'; }

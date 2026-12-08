@@ -18,7 +18,7 @@ const settings = new Set<chrome.runtime.Port>();
 const subscription = createSubscription({
   open: request => serviceWorker({ kind: 'open-authorization', request }),
   close: attemptId => serviceWorker({ kind: 'close-authorization', attemptId }),
-}, publish, () => { void sessions.stopProvider(subscriptionProviderId); });
+}, publish);
 const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
   .then(result => subscription.restore(result?.orphanClosed));
 const configuration = configurationRuntime(rename => rename ? sessions.renameProvider(rename) : publishPanels());
@@ -29,7 +29,7 @@ const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
     const view = subscription.view();
     const option = view.models.find(model => model.id === ref.id);
     return option && subscriptionRunModel(resolveSubscriptionModels(view, subscriptionOverrides(configured))(option).model,
-      subscription.getAccessToken);
+      subscription.runAccess());
   },
   executeCode: (origin, code, signal, store) => executeCode(code, signal,
     (name, args, toolSignal) => invokeBrowserTool(origin, name, args, toolSignal), { store }),

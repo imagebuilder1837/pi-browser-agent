@@ -18,7 +18,8 @@ export const toolCall = (code, id = 'original_fixture') => toolCalls([[code, id]
 export const toolCalls = calls => sse(calls.map(([code, id]) => ({ type: 'function_call', name: 'codemode', id: `fc_${id}`,
   call_id: `call_${id}`, status: 'completed', arguments: JSON.stringify({ code }) })));
 export const subscriptionFixture = (transport, options = {}) => {
-  const { option = { id: 'gpt-6-luna', name: 'Fixture model' }, available = [option], online = [], getAccessToken } = options;
+  const { option = { id: 'gpt-6-luna', name: 'Fixture model' }, available = [option], online = [],
+    access = { getAccessToken: async () => 'only-a-test-bearer', assertCanRequest() {} } } = options;
   const { model } = subscriptionModelResolver(available, online)(option);
-  return subscriptionRunModel(model, getAccessToken ?? (async () => 'only-a-test-bearer'), transport);
+  return subscriptionRunModel(model, access, transport);
 };

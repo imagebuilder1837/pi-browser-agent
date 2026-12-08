@@ -29,7 +29,6 @@ interface SessionOptions {
 }
 interface ActiveRun {
   id: string;
-  provider: string;
   controller: AbortController;
   partial?: string;
   storageFailed?: boolean;
@@ -283,7 +282,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
               queue: current.queue.map(item => queueState(item) === 'returning' ? item : review(item)),
               history: [...current.history, { role: 'user', id: input.id, message: prompt }] };
             await save(next);
-            const running = { id: runId, provider: input.model.provider, controller: new AbortController() };
+            const running = { id: runId, controller: new AbortController() };
             activeRuns.set(id, running);
             void launch(next, prompt, input.windowId, model, running);
           }
@@ -311,11 +310,6 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
       })));
   }
 
-  async function stopProvider(provider: string) {
-    await Promise.all([...activeRuns].filter(([, active]) => active.provider === provider).map(([id, active]) =>
-      inSession(id, () => { if (activeRuns.get(id) === active) stop(active); })));
-  }
-
   async function renameProvider({ from, to }: ProviderRename) {
     await ready;
     await Promise.all([...rows.keys()].map(id => inSession(id, async () => {
@@ -327,7 +321,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
     changed();
   }
 
-  return { ready, views, command, disconnect, stopProvider, renameProvider };
+  return { ready, views, command, disconnect, renameProvider };
 }
 
 export type SessionView = ReturnType<ReturnType<typeof createSessions>['views']>[number];

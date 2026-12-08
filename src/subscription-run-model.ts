@@ -6,6 +6,7 @@ import { subscriptionProviderId, type ModelOption } from './model-options.ts';
 import { defaultModelParameters, modelRequest } from './model-request.ts';
 import { subscriptionResource } from './openai-addresses.ts';
 import type { RunModel } from './run.ts';
+import { subscriptionSignedOut, type SubscriptionRunAccess } from './subscription.ts';
 
 const subscriptionModels = createModels();
 subscriptionModels.setProvider(openaiProvider());
@@ -33,6 +34,16 @@ export function subscriptionModelResolver(available: readonly ModelOption[], onl
   };
 }
 
-export function subscriptionRunModel(model: Model<'openai-responses'>, getAccessToken: () => Promise<string>, transport = fetch): RunModel {
-  return modelRequest(model, subscriptionModels, transport, { getAccessToken });
+export function subscriptionRunModel(model: Model<'openai-responses'>, access: SubscriptionRunAccess, transport = fetch): RunModel {
+  let stopped = false;
+  function denied(error: unknown): never {
+    // Pi can turn a transport rejection into a streamed error; retain why this request was denied.
+    if (error === subscriptionSignedOut) stopped = true;
+    throw error;
+  }
+  const request = modelRequest(model, subscriptionModels, (target, init) => {
+    try { access.assertCanRequest(); } catch (error) { denied(error); }
+    return transport(target, init);
+  }, { getAccessToken: () => access.getAccessToken().catch(denied) });
+  return { ...request, stoppedAtRequest: () => stopped };
 }
