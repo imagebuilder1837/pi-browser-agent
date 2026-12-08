@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+body { margin: 1rem; }
+main { max-width: 50rem; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: 1.1rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+header.actions { justify-content: space-between; }
+label { display: block; margin: 0.75rem 0 0.25rem; }
+select, textarea { width: 100%; box-sizing: border-box; }
+textarea { resize: vertical; margin-bottom: 0.75rem; }
+button, select, textarea { font: inherit; }
+#output, #queue { white-space: pre-wrap; overflow-wrap: anywhere; }
