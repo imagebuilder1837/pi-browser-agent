@@ -1,9 +1,16 @@
 export interface ModelOption { id: string; name: string }
 export interface ModelRef { provider: string; id: string }
-export interface ModelChoice extends ModelRef { name: string; providerName: string }
+export interface ModelChoice extends ModelRef {
+  name: string;
+  providerName: string;
+  contextWindow: number;
+  maxTokens: number;
+  estimated?: boolean;
+}
 
 export const subscriptionProviderId = 'openai';
 export const modelKey = ({ provider, id }: ModelRef) => `${provider}/${id}`;
+export const catalogIsFresh = (checkedAt: number) => Date.now() - checkedAt < 4 * 60 * 60 * 1000;
 
 export function listedModels(body: unknown): ModelOption[] {
   const entries = (body as { models?: unknown } | null)?.models;

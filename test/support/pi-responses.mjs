@@ -1,4 +1,4 @@
-import { subscriptionRunModel } from '../../src/subscription-run-model.ts';
+import { subscriptionModelResolver, subscriptionRunModel } from '../../src/subscription-run-model.ts';
 
 function sse(items) {
   const events = items.flatMap((item, output_index) => [
@@ -17,6 +17,8 @@ export const answer = text => sse([{ type: 'message', role: 'assistant', id: 'ms
 export const toolCall = (code, id = 'original_fixture') => toolCalls([[code, id]]);
 export const toolCalls = calls => sse(calls.map(([code, id]) => ({ type: 'function_call', name: 'codemode', id: `fc_${id}`,
   call_id: `call_${id}`, status: 'completed', arguments: JSON.stringify({ code }) })));
-export const subscriptionFixture = transport => subscriptionRunModel(
-  { id: 'gpt-6-luna', name: 'Fixture model' }, async () => 'only-a-test-bearer', transport,
-);
+export const subscriptionFixture = (transport, options = {}) => {
+  const { option = { id: 'gpt-6-luna', name: 'Fixture model' }, available = [option], online = [], getAccessToken } = options;
+  const { model } = subscriptionModelResolver(available, online)(option);
+  return subscriptionRunModel(model, getAccessToken ?? (async () => 'only-a-test-bearer'), transport);
+};

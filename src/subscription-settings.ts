@@ -23,7 +23,7 @@ export function subscriptionSettings(send: (command: SettingsCommand) => void) {
   const enableUsage = action('enable-usage', 'enable-usage');
   const switchAccount = action('switch-account', 'switch-account');
   const cancel = action('cancel', 'cancel-sign-in');
-  const models = action('models', 'load-models');
+  const models = action('models', 'refresh-models');
   const signOut = action('sign-out', 'sign-out');
   const confirm = action('confirm-authorization-closed', 'confirm-authorization-closed');
 
@@ -42,7 +42,7 @@ export function subscriptionSettings(send: (command: SettingsCommand) => void) {
     enableUsage.hidden = !!blocked || !!waiting || connection !== 'missing-usage';
     switchAccount.hidden = !!blocked || !!waiting || !subscription?.canSwitchAccount;
     cancel.hidden = !waiting;
-    models.hidden = connection !== 'connected';
+    models.hidden = !connection;
     models.disabled = !!subscription?.refreshingModels;
     confirm.hidden = !blocked;
     signOut.hidden = !!waiting || (connection !== 'connected' && connection !== 'missing-usage' && connection !== 'expired' &&

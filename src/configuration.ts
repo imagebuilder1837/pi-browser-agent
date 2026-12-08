@@ -112,8 +112,14 @@ function modelParameters(raw: Fields, api: ProviderApi, path: string, report: Re
 
 export function mergeModelParameters<T extends ModelParameters>(current: T, patch: ModelParameters): T {
   const merged = { ...current, ...patch };
-  for (const field of ['cost', 'compat', 'thinkingLevelMap', 'inputLimits'] as const) {
+  for (const field of ['cost', 'compat', 'thinkingLevelMap'] as const) {
     if (patch[field] !== undefined) Object.assign(merged, { [field]: { ...current[field], ...patch[field] } });
+  }
+  if (patch.inputLimits) {
+    const previous = current.inputLimits?.images;
+    const next = patch.inputLimits.images;
+    merged.inputLimits = { ...current.inputLimits, ...patch.inputLimits, images: next ? { ...previous, ...next,
+      resize: next.resize ? { ...previous?.resize, ...next.resize } : previous?.resize } : previous };
   }
   return merged;
 }

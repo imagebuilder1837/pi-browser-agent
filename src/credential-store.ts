@@ -1,3 +1,9 @@
+import type { Api, Model } from '@earendil-works/pi-ai';
+import type { ModelOption } from './model-options.ts';
+
+export interface AccountModelCatalog { accountId: string; checkedAt: number; models: ModelOption[] }
+export interface ParameterModelCatalog { piVersion: string; checkedAt: number; lastModified: number; etag?: string; models: Model<Api>[] }
+
 export interface SubscriptionRegistration {
   clientId: string;
   accountId: string;
@@ -56,6 +62,10 @@ export function credentialStore() {
   return {
     read: () => read<SubscriptionRecord>('credential'),
     save: (value: SubscriptionRecord, signal?: AbortSignal) => write('credential', value, signal),
+    readAccountCatalog: () => read<AccountModelCatalog>('account-model-catalog'),
+    saveAccountCatalog: (value: AccountModelCatalog, signal: AbortSignal) => write('account-model-catalog', value, signal),
+    readParameterCatalog: () => read<ParameterModelCatalog>('parameter-model-catalog'),
+    saveParameterCatalog: (value: ParameterModelCatalog) => write('parameter-model-catalog', value),
     authorizationPending: () => read<boolean>('authorization-pending'),
     beginAuthorization: () => write('authorization-pending', true),
     endAuthorization: () => write('authorization-pending', undefined),

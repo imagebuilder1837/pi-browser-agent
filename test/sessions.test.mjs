@@ -32,15 +32,15 @@ function disk(beforeCommit) {
   };
 }
 
-function fixture(transport, { storage = disk(), invoke = async () => ({}), spawn = browserWorker } = {}) {
+function fixture(transport, { storage = disk(), invoke = async () => ({}), spawn = browserWorker, subscriptionOptions } = {}) {
   let latest = [];
   const requests = [];
   const sessions = createSessions({ store: storage,
-    resolveModel: ref => subscriptionFixture((_url, init) => {
+    resolveModel: ref => subscriptionFixture((url, init) => {
       const body = JSON.parse(init.body);
-      requests.push({ ref, body });
+      requests.push({ ref, body, url: String(url), authorization: new Headers(init.headers).get('authorization') });
       return transport(body, ref);
-    }),
+    }, subscriptionOptions?.(ref)),
     executeCode: (origin, code, signal, store) => executeCode(code, signal,
       (name, args, active) => invoke(origin, name, args, active), { store, spawn }),
     changed() { latest = sessions.views(); },
@@ -94,6 +94,55 @@ test('renaming a Provider changes the persisted Session model while a live Run k
   await reopened.untilStatus(sessionId, 'completed');
   assert.deepEqual([...live.requests, ...reopened.requests].map(({ ref }) => ref),
     [original, original, { ...original, provider: 'renamed' }]);
+});
+
+test('a Run borrows subscription parameters without changing the selected ID, freezes them across a tool call, and gets fresh auth', { timeout: 10000 }, async () => {
+  const working = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const selection = { provider: 'openai', id: 'fixture-new-model' };
+  const reference = { provider: 'openai', id: 'fixture-known-model', api: 'openai-responses',
+    baseUrl: 'https://unselected.example.test/v1', name: 'Fixture reference', reasoning: true, input: ['text'],
+    contextWindow: 67000, maxTokens: 4000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    compat: { supportsToolSearch: true, supportsMaxOutputTokens: true },
+    headers: { Authorization: 'must-not-use-catalog-authorization' },
+    samplingParams: { temperature: 0.5, top_p: 0.3, model: 'must-not-use-catalog-id', store: true, stream: false } };
+  let online = [{ ...reference, thinkingLevelMap: { off: 'minimal' } }];
+  let token = 'fixture-token-1';
+  const host = fixture(body => {
+    if (userTexts(body).includes('Next Run')) return answer('New parameters applied');
+    if (toolResults(body).length) return answer('Tool finished');
+    return toolCall('return await tools.list_pages()');
+  }, {
+    invoke() { working.resolve(); return release.promise; },
+    subscriptionOptions(ref) {
+      const option = { ...ref, name: 'New account model' };
+      return { option, available: [option, reference], online, getAccessToken: async () => token };
+    },
+  });
+  const sessionId = await host.initialSession();
+  const panel = host.panel();
+  await start(panel, sessionId, 'First Run', selection);
+  await working.promise;
+  online = [{ ...reference, thinkingLevelMap: { off: 'low' } }];
+  token = 'fixture-token-2';
+  release.resolve({ status: 'ok', pages: [] });
+  await host.untilStatus(sessionId, 'completed');
+  await start(panel, sessionId, 'Next Run', selection);
+  await host.untilStatus(sessionId, 'completed');
+  assert.deepEqual(host.view(sessionId).model, selection);
+  assert.deepEqual(host.requests.map(({ body }) => body.reasoning?.effort), ['minimal', 'minimal', 'low']);
+  assert.deepEqual(host.requests.map(({ authorization }) => authorization),
+    ['Bearer fixture-token-1', 'Bearer fixture-token-2', 'Bearer fixture-token-2']);
+  for (const { url, body } of host.requests) {
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    assert.equal(body.model, selection.id);
+    assert.equal(body.stream, true);
+    assert.equal(body.store, false);
+    assert.equal(body.max_output_tokens, undefined);
+    assert.equal(body.temperature, undefined);
+    assert.equal(body.top_p, undefined);
+    assert.deepEqual(body.input.filter(item => item.type === 'additional_tools').flatMap(item => item.tools.map(tool => tool.name)), ['codemode']);
+  }
 });
 
 test('a saved screenshot replays as image content with a text-only receipt in a reopened Session', { timeout: 10000 }, async () => {

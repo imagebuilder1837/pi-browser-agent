@@ -16,7 +16,8 @@
       <button id="new-session" disabled>New session</button>
     </div>
     <label for="model" data-text="chooseModel">Model</label>
-    <select id="model" disabled></select>
+    <select id="model" aria-describedby="model-details" disabled></select>
+    <p id="model-details" hidden></p>
     <label for="prompt" data-text="prompt">Message</label>
     <textarea id="prompt" rows="5"></textarea>
     <div class="actions">

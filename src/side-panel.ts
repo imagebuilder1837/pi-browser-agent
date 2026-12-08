@@ -6,12 +6,14 @@ import { chinese, connect, element, text } from './ui.ts';
 const labels = chinese ? {
   sessions: '会话', create: '新会话', unnamed: '会话', you: '你', assistant: '助手',
   interrupted: '运行已中断。', unavailableModel: '不可用', review: '待检查／重发', toDraft: '带回草稿',
+  contextWindow: '上下文窗口', maxTokens: '最大输出令牌数', estimatedModel: '未知模型，使用估计参数，建议手动设置。',
   waiting: '待发送', taken: 'Pi 已接手', returning: '待交回', steering: 'Steering（引导）', 'follow-up': 'Follow-up（后续）',
   intent: '待执行', started: '正在执行', succeeded: '已成功', error: '失败', unknown: '结果未知', 'not-executed': '未执行',
   rejected: '会话状态已变化，或所选模型不可用。请重试。', storageFailed: '无法保存或读取会话或草稿。',
 } : {
   sessions: 'Session', create: 'New session', unnamed: 'Session', you: 'You', assistant: 'Assistant',
   interrupted: 'Run interrupted.', unavailableModel: 'Unavailable', review: 'Review / resend', toDraft: 'Return to draft',
+  contextWindow: 'Context window', maxTokens: 'Max output tokens', estimatedModel: 'Unknown model. Parameters are estimated; consider setting them manually.',
   waiting: 'Queued', taken: 'Taken by Pi', returning: 'Returning to draft', steering: 'Steering', 'follow-up': 'Follow-up',
   intent: 'Waiting to execute', started: 'Executing', succeeded: 'Succeeded', error: 'Failed', unknown: 'Result unknown', 'not-executed': 'Not executed',
   rejected: 'The session changed, or the selected model is unavailable. Try again.', storageFailed: 'Unable to save or load the session or draft.',
@@ -19,6 +21,7 @@ const labels = chinese ? {
 const sessions = element<HTMLSelectElement>('session');
 const create = element<HTMLButtonElement>('new-session');
 const models = element<HTMLSelectElement>('model');
+const modelDetails = element('model-details');
 const prompt = element<HTMLTextAreaElement>('prompt');
 const start = element<HTMLButtonElement>('start');
 const stop = element<HTMLButtonElement>('stop');
@@ -70,7 +73,7 @@ function savePanel() {
 
 function send(command: PanelCommand) {
   if (!port) return false;
-  problem.textContent = '';
+  if (command.kind !== 'check-models') problem.textContent = '';
   try { port.postMessage(command); return true; }
   catch { render(); return false; }
 }
@@ -87,11 +90,14 @@ function controls() {
   const current = session();
   const run = current?.run;
   const busy = run?.status === 'running' || run?.status === 'stopping';
-  const selected = choices().some(option => modelKey(option) === models.value);
+  const selected = choices().find(option => modelKey(option) === models.value);
   const canWrite = Boolean(port && current && prompt.value.trim() && !state.submission && !prompt.readOnly);
   sessions.disabled = !snapshot;
   create.disabled = !snapshot || Boolean(requestedSession);
-  models.disabled = !current || busy || !choices().length;
+  models.disabled = !current || busy;
+  modelDetails.textContent = selected ? `${labels.contextWindow}: ${selected.contextWindow.toLocaleString()} · ` +
+    `${labels.maxTokens}: ${selected.maxTokens.toLocaleString()}${selected.estimated ? ` · ${labels.estimatedModel}` : ''}` : '';
+  modelDetails.hidden = !selected;
   start.hidden = busy;
   start.disabled = !canWrite || busy || !selected;
   steering.hidden = followUp.hidden = recall.hidden = !busy;
@@ -300,6 +306,12 @@ sessions.onchange = () => {
   void savePanel().catch(() => {});
   renderSession();
 };
+const checkModels = () => send({ kind: 'check-models' });
+models.addEventListener('pointerdown', checkModels);
+models.addEventListener('focus', checkModels);
+models.addEventListener('keydown', event => {
+  if (!event.repeat && [' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(event.key)) checkModels();
+});
 models.onchange = () => {
   const current = session();
   const model = choices().find(option => modelKey(option) === models.value);

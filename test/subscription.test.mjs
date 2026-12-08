@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { credentialStore } from '../src/credential-store.ts';
+import { authorizationIssuer } from '../src/openai-addresses.ts';
 import { createSubscription } from '../src/subscription.ts';
 
 const planScope = 'chatgpt.tokens.use.direct';
@@ -10,7 +12,13 @@ const legacy = { access: 'fixture-access-0', refresh: 'fixture-refresh-0', expir
 const hostId = 'urn:uuid:00000000-0000-4000-8000-000000000001';
 const rotated = generation => Response.json({ access_token: `fixture-access-${generation}`, refresh_token: `fixture-refresh-${generation}`,
   expires_in: 3600, token_type: 'bearer', ...(generation === 1 ? { scope: `openid ${planScope}` } : {}) });
-const catalog = () => Response.json({ models: [{ slug: 'fixture-model', visibility: 'list' }] });
+const catalog = (...models) => Response.json({ models });
+const listed = (slug, display_name = slug) => ({ slug, visibility: 'list', display_name });
+const piCatalogPath = '/api/models/providers/openai';
+const onlineModel = { id: 'fixture-online', name: 'Fixture online', api: 'openai-responses', provider: 'openai',
+  baseUrl: 'https://api.openai.com/v1', reasoning: false, input: ['text'],
+  contextWindow: 80000, maxTokens: 3000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+const fourHours = 4 * 60 * 60 * 1000;
 
 async function setup(t, transport, seed = legacy) {
   globalThis.indexedDB = new IDBFactory();
@@ -22,7 +30,7 @@ async function setup(t, transport, seed = legacy) {
     const path = new URL(url).pathname;
     const body = Object.fromEntries(init.body ?? []);
     requests.push({ path, body, authorization: init.headers?.Authorization });
-    return path === '/v1/models' ? catalog() : transport(path, body);
+    return transport(path, body, init, new URL(url));
   });
   // Seed exactly the database and values written by the previous extension build.
   await new Promise((resolve, reject) => {
@@ -42,9 +50,9 @@ async function setup(t, transport, seed = legacy) {
   return { requests, advance(ms) { now += ms; } };
 }
 
-function launch(onStop = () => {}) {
+function launch(onStop = () => {}, publish = () => {}) {
   const tabs = [];
-  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, () => {}, onStop);
+  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, publish, onStop);
   return { subscription, tabs };
 }
 
@@ -187,4 +195,132 @@ test('subscription retains the usage-disabled connection after cancelled and int
   await restored.confirmAuthorizationClosed();
   assert.equal(restored.view().authorizationNeedsConfirmation, false);
   await subscription.cancel();
+});
+
+test('account and Pi model catalogs persist independent successes; failures keep the previous results and successes replace them', { timeout: 5000 }, async t => {
+  const { requests, advance } = await setup(t, (path, _body, init, url) => {
+    if (path === '/v1/models') {
+      assert.equal(url.origin, 'https://api.openai.com');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-access-0');
+      return account();
+    }
+    assert.equal(path, piCatalogPath);
+    assert.equal(url.origin, 'https://pi.dev');
+    assert.equal(url.searchParams.get('pi-version'), '1.8.0');
+    assert.equal(url.searchParams.get('types'), 'chat,image,classifier');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.headers.has('authorization'), false);
+    return parameters(init.headers.get('if-none-match'));
+  }, { ...legacy, expiresAt: Number.MAX_SAFE_INTEGER });
+  const unavailable = () => new Response(null, { status: 503 });
+  let account = unavailable;
+  let parameters = validator => {
+    assert.equal(validator, null);
+    return Response.json([onlineModel, { ...onlineModel, type: 'classifier' }], {
+      headers: { 'last-modified': 'Tue, 01 Jan 2030 00:00:00 GMT', etag: '"fixture-catalog"' },
+    });
+  };
+  const { subscription } = launch();
+  await subscription.restore();
+  await subscription.refreshModels();
+  assert.deepEqual(subscription.view().models, []);
+  assert.equal(subscription.view().notice, undefined);
+  assert.deepEqual(subscription.parameterModels().map(model => model.id), ['fixture-online']);
+
+  account = () => catalog(listed('z-model', 'Z model'), { slug: 'hidden', visibility: 'private' }, listed('a-model'));
+  advance(1000);
+  await subscription.refreshModels();
+  const visible = [{ id: 'z-model', name: 'Z model' }, { id: 'a-model', name: 'a-model' }];
+  assert.deepEqual(subscription.view().models, visible);
+  assert.equal(requests.filter(request => request.path === '/v1/models').length, 2);
+  assert.equal(requests.filter(request => request.path === piCatalogPath).length, 1);
+
+  const { subscription: reopened } = launch();
+  await reopened.restore();
+  assert.deepEqual(reopened.view().models, visible);
+  advance(fourHours - 1001);
+  await reopened.refreshModels();
+  assert.equal(requests.length, 3);
+  parameters = validator => {
+    assert.equal(validator, '"fixture-catalog"');
+    return new Response(null, { status: 304 });
+  };
+  advance(1);
+  await reopened.refreshModels();
+  assert.deepEqual(requests.slice(3).map(request => request.path), [piCatalogPath]);
+
+  advance(1000);
+  account = unavailable;
+  await reopened.refreshModels();
+  assert.deepEqual(reopened.view().models, visible);
+  assert.deepEqual(requests.slice(4).map(request => request.path), ['/v1/models']);
+  account = () => catalog();
+  parameters = unavailable;
+  await reopened.refreshModels(true);
+  assert.deepEqual(reopened.view().models, []);
+  assert.equal(reopened.view().notice, 'models-empty');
+  assert.deepEqual(reopened.parameterModels().map(model => model.id), ['fixture-online']);
+
+  const { subscription: emptyRestored } = launch();
+  await emptyRestored.restore();
+  const total = requests.length;
+  await emptyRestored.refreshModels();
+  assert.equal(requests.length, total);
+  assert.deepEqual(emptyRestored.view().models, []);
+  assert.equal(emptyRestored.view().notice, 'models-empty');
+
+  parameters = () => Response.json([onlineModel], { headers: { 'last-modified': 'Mon, 01 Jan 2024 00:00:00 GMT' } });
+  await emptyRestored.refreshModels(true);
+  assert.deepEqual(emptyRestored.parameterModels(), []);
+});
+
+test('a verified account switch forces both catalogs while keeping the old list until the new account succeeds', { timeout: 5000 }, async t => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const jwk = { ...await exportJWK(publicKey), kid: 'fixture-jwk' };
+  const newCatalogStarted = Promise.withResolvers();
+  const newCatalog = Promise.withResolvers();
+  let nonce;
+  const { requests } = await setup(t, async (path, body, init) => {
+    if (path === '/v1/models') {
+      if (init.headers.Authorization === 'Bearer fixture-access-0') return catalog(listed('old-account-model'));
+      assert.equal(init.headers.Authorization, 'Bearer fixture-access-1');
+      newCatalogStarted.resolve();
+      return newCatalog.promise;
+    }
+    if (path === piCatalogPath) return Response.json([]);
+    if (path.endsWith('/revoke')) return new Response(null);
+    if (path.endsWith('/jwks.json')) return Response.json({ keys: [jwk] });
+    assert.equal(path, '/api/accounts/oauth/token');
+    assert.equal(body.grant_type, 'authorization_code');
+    const now = Math.floor(new Date().getTime() / 1000);
+    const idToken = await new SignJWT({ nonce }).setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
+      .setIssuer(authorizationIssuer).setAudience('fixture-new-client').setSubject('fixture-new-account')
+      .setIssuedAt(now).setExpirationTime(now + 3600).sign(privateKey);
+    return Response.json({ ...await rotated(1).json(), id_token: idToken });
+  }, { ...legacy, expiresAt: Number.MAX_SAFE_INTEGER });
+  const listUpdated = Promise.withResolvers();
+  const { subscription, tabs } = launch(undefined, () => {
+    if (subscription.view().models[0]?.id === 'new-account-model') listUpdated.resolve();
+  });
+  await subscription.restore();
+  await subscription.refreshModels();
+  await subscription.signOut();
+  assert.deepEqual(subscription.view().models, []);
+  await subscription.signIn('switch-account');
+  const params = new URL(tabs[0].url).searchParams;
+  nonce = params.get('nonce');
+  await subscription.authorizationEvent({ kind: 'authorization-callback', attemptId: tabs[0].attemptId,
+    state: params.get('state'), code: 'fixture-code', clientId: 'fixture-new-client', denied: false });
+  assert.equal(subscription.view().status, 'connected');
+  await newCatalogStarted.promise;
+  assert.equal(subscription.view().refreshingModels, true);
+  assert.deepEqual(subscription.view().models.map(model => model.id), ['old-account-model']);
+  assert.equal(await subscription.getAccessToken(), 'fixture-access-1');
+  assert.deepEqual(requests.filter(request => request.path === '/v1/models').map(request => request.authorization),
+    ['Bearer fixture-access-0', 'Bearer fixture-access-1']);
+  assert.equal(requests.filter(request => request.path === piCatalogPath).length, 2);
+
+  newCatalog.resolve(catalog(listed('new-account-model')));
+  await listUpdated.promise;
+  assert.deepEqual(subscription.view().models.map(model => model.id), ['new-account-model']);
 });
