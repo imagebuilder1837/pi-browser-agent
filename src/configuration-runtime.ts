@@ -25,7 +25,7 @@ function configurationStore() {
     async save(configuration: SavedConfiguration): Promise<void> {
       const db = await database;
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
+        const tx = db.transaction(storeName, 'readwrite', { durability: 'strict' });
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
         tx.objectStore(storeName).put(configuration, storageKey);
@@ -43,6 +43,7 @@ export function configurationRuntime(renameProvider: (rename: ProviderRename) =>
   let configuration = emptyConfiguration();
   let available = false;
   let pendingRename: ProviderRename | undefined;
+  // A panel can finish saving its draft after a rename and still submit the old selection.
   let providerRevision = 0;
 
   async function finishRename() {

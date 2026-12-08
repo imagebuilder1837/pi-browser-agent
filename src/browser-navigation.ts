@@ -1,5 +1,5 @@
 import type { Protocol } from 'devtools-protocol';
-import { BrowserAction, ToolFailure, deferred, untilAbort } from './browser-cdp.ts';
+import { BrowserAction, ToolFailure, untilAbort } from './browser-cdp.ts';
 import { DocumentSession, isWebUrl, mainDocument, mainFrame } from './browser-elements.ts';
 import { callbackPath } from './openai-addresses.ts';
 
@@ -22,7 +22,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
   let expectedUrl = input.url;
   let sent = false;
   let committed = false;
-  let changed = deferred<void>();
+  let changed = Promise.withResolvers<void>();
   const documentAccess = (url: string | undefined) => isWebUrl(url) ? 'ordinary_page' : 'unavailable';
   const refresh = () => {
     if (!sent) return;
@@ -123,7 +123,7 @@ export async function navigate(action: BrowserAction, input: Navigation, update:
         }
         if (readiness.status === 'ready' || readiness.status === 'not_applicable') break;
         await action.run(() => changed.promise);
-        changed = deferred<void>();
+        changed = Promise.withResolvers<void>();
       }
       if (script && navigation.status === 'committed' && isWebUrl(navigation.url)) {
         const doc = new DocumentSession(action, await mainDocument(action));

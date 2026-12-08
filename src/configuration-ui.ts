@@ -1,7 +1,8 @@
-import { advancedModelFields, compatibilityFields, customProvider, exportConfiguration, normalizedBaseUrl, providerApis,
+import { advancedModelFields, compatibilityFields, customProvider, defaultProviderApi, exportConfiguration, normalizedBaseUrl, providerApis,
   subscriptionOverrides, type Configuration, type ConfigurationChange, type ConfigurationIssue,
   type ConfiguredModel, type ProviderApi } from './configuration.ts';
 import { configurationPort, type ConfigurationMessage } from './configuration-runtime.ts';
+import { subscriptionApi } from './model-options.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
 const en = {
@@ -225,7 +226,7 @@ function renderProvider() {
   fields.set('provider.baseUrl', address);
   const options = node('select');
   options.append(...providerApis.map(api => new Option(protocolName[api], api)));
-  const api = editorField(editor, copy.api, options, saved?.api ?? providerApis[0]);
+  const api = editorField(editor, copy.api, options, saved?.api ?? defaultProviderApi);
   fields.set('provider.api', api);
   const key = node('input');
   key.type = 'password';
@@ -253,7 +254,7 @@ function renderOverrides() {
   if (!current) return;
   const editor = node('fieldset');
   editor.className = 'configuration-fields';
-  const models = modelEditor(editor, () => providerApis[0], Object.entries(subscriptionOverrides(current)).map(([id, fields]) => ({ id, ...fields })),
+  const models = modelEditor(editor, () => subscriptionApi, Object.entries(subscriptionOverrides(current)).map(([id, fields]) => ({ id, ...fields })),
     outputs.overrides);
   actions(editor, button(copy.save));
   overridesForm.replaceChildren(editor);

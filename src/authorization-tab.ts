@@ -8,6 +8,7 @@ export type AuthorizationEvent = { kind: 'authorization-closed'; attemptId: stri
 
 interface AuthorizationTabState {
   reservedIds: number[];
+  closedAttemptId?: string;
   active?: { tabId: number; attemptId: string; redirect: string };
 }
 
@@ -25,21 +26,20 @@ export function authorizationTabs(notify: (event: AuthorizationEvent) => void) {
   }
   const write = (state: AuthorizationTabState) => chrome.storage.session.set({ [key]: state });
 
+  const closed = (state: AuthorizationTabState, attemptId: string) => write({ reservedIds: state.reservedIds, closedAttemptId: attemptId });
+
   async function close(state: AuthorizationTabState) {
     if (!state.active) return;
-    const { tabId } = state.active;
-    try { await chrome.tabs.remove(tabId); }
-    catch {
-      if (await chrome.tabs.get(tabId).catch(() => undefined)) throw new Error('Unable to close the authorization tab');
-    }
-    await write({ reservedIds: state.reservedIds });
+    const { tabId, attemptId } = state.active;
+    await chrome.tabs.remove(tabId);
+    await closed(state, attemptId);
   }
 
   chrome.tabs.onRemoved.addListener(tabId => {
     void ordered(async () => {
       const state = await read();
       if (state.active?.tabId !== tabId) return;
-      await write({ reservedIds: state.reservedIds });
+      await closed(state, state.active.attemptId);
       notify({ kind: 'authorization-closed', attemptId: state.active.attemptId });
     }).catch(() => {});
   });
@@ -48,7 +48,7 @@ export function authorizationTabs(notify: (event: AuthorizationEvent) => void) {
     void ordered(async () => {
       const state = await read();
       if (!state.reservedIds.includes(removed)) return;
-      await write({ reservedIds: [...state.reservedIds, added], active: state.active?.tabId === removed
+      await write({ ...state, reservedIds: [...state.reservedIds, added], active: state.active?.tabId === removed
         ? { ...state.active, tabId: added } : state.active });
     }).catch(() => {});
   });
@@ -71,10 +71,10 @@ export function authorizationTabs(notify: (event: AuthorizationEvent) => void) {
   return {
     // Keep retired IDs reserved for this browser session: a concurrent Tabs query can have seen the tab before removal.
     protectedIds: () => ordered(async () => new Set((await read()).reservedIds)),
-    closeOrphan: () => ordered(async () => {
+    closeOrphan: (attemptId: string) => ordered(async () => {
       const state = await read();
-      await close(state);
-      return !!state.active;
+      if (state.active?.attemptId === attemptId) { await close(state); return true; }
+      return state.closedAttemptId === attemptId;
     }),
     close: (attemptId: string) => ordered(async () => {
       const state = await read();

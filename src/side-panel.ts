@@ -1,5 +1,6 @@
 import { panelPort, type PanelCommand, type PanelMessage } from './extension-messages.ts';
-import { modelKey, subscriptionProviderId } from './model-options.ts';
+import { modelKey } from './model-options.ts';
+import type { ModelRequestError } from './run.ts';
 import { subscriptionText } from './subscription-text.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
@@ -10,6 +11,8 @@ const labels = chinese ? {
   waiting: '待发送', taken: 'Pi 已接手', returning: '待交回', steering: 'Steering（引导）', 'follow-up': 'Follow-up（后续）',
   intent: '待执行', started: '正在执行', succeeded: '已成功', error: '失败', unknown: '结果未知', 'not-executed': '未执行',
   rejected: '会话状态已变化，或所选模型不可用。请重试。', storageFailed: '无法保存或读取会话或草稿。',
+  'model-http': (status: number) => `模型请求失败（HTTP ${status}）。`, 'model-network': '无法完成模型网络请求。',
+  'model-response': '无法处理模型响应。', 'subscription-unavailable': '此请求的订阅授权不可用。',
 } : {
   sessions: 'Session', create: 'New session', unnamed: 'Session', you: 'You', assistant: 'Assistant',
   interrupted: 'Run interrupted.', unavailableModel: 'Unavailable', review: 'Review / resend', toDraft: 'Return to draft',
@@ -17,6 +20,8 @@ const labels = chinese ? {
   waiting: 'Queued', taken: 'Taken by Pi', returning: 'Returning to draft', steering: 'Steering', 'follow-up': 'Follow-up',
   intent: 'Waiting to execute', started: 'Executing', succeeded: 'Succeeded', error: 'Failed', unknown: 'Result unknown', 'not-executed': 'Not executed',
   rejected: 'The session changed, or the selected model is unavailable. Try again.', storageFailed: 'Unable to save or load the session or draft.',
+  'model-http': (status: number) => `The model request failed (HTTP ${status}).`, 'model-network': 'Unable to complete the model network request.',
+  'model-response': 'Unable to process the model response.', 'subscription-unavailable': 'Subscription authorization is unavailable for this request.',
 };
 const sessions = element<HTMLSelectElement>('session');
 const create = element<HTMLButtonElement>('new-session');
@@ -238,10 +243,8 @@ function renderSession() {
     models.value = selection;
   }
   const run = current?.run;
-  const notice = snapshot?.subscription.notice;
-  const accessFailed = notice === 'refresh-failed' || notice === 'refresh-invalid' || notice === 'storage-failed';
   status.textContent = !snapshot ? text.unavailable : run?.status === 'interrupted' ? labels.interrupted :
-    run?.status === 'failed' && current?.model?.provider === subscriptionProviderId && accessFailed ? subscriptionText[notice] :
+    run?.status === 'failed' && run.requestError ? requestErrorText(run.requestError) :
       run ? text[run.status] : snapshot.subscription.refreshingModels ? text.modelsLoading : options.length ? '' : text.modelsNeeded;
   output.replaceChildren();
   for (const entry of current?.history ?? []) {
@@ -263,6 +266,13 @@ function renderSession() {
   }
   showDraft();
   controls();
+}
+
+function requestErrorText(error: ModelRequestError) {
+  const { kind } = error;
+  if (kind === 'model-http') return labels[kind](error.status);
+  if (kind === 'refresh-failed' || kind === 'refresh-invalid' || kind === 'storage-failed') return subscriptionText[kind];
+  return labels[kind];
 }
 
 function addLine(parent: HTMLElement, content: string) {

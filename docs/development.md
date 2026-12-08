@@ -36,6 +36,8 @@ Use a delayed `evaluate_script` request as above in the panel. Start each action
 
 Use a disposable profile with synthetic data. To check authorization cancellation there, start sign-in and close the dedicated tab, then confirm Settings reports the closed tab and offers sign-in again. In a second attempt, the cancel action should report cancellation and close the dedicated tab.
 
+An interrupted sign-in can pause browser tools for all Providers when Edge loses its per-session tab registry. Close the previous dedicated sign-in tab if it is still open, then choose **I closed the previous sign-in tab** in **Settings → Model services** to restore browser tools and sign-in.
+
 From the release checkout, run the existing browser fixtures after building:
 
 ```sh
@@ -53,4 +55,4 @@ For a settings round-trip in the unchanged release `dist/`, start the `--visual`
 ## Interpret and retain evidence
 
 - Record the real subscription, release UI with loopback, and generated Edge fixture results separately. An anonymous Responses fixture checks what Pi sends, including PNG, but cannot establish acceptance by the subscription service. Trusted page events establish input delivery independent of a successful CDP reply.
-- `npm test` uses the real Pi loop and packaged QuickJS WASM with controlled boundaries. The subscription tests exercise refresh coalescing, credential commit failures, rotation and sign-out races. The model tests cover account catalog replacement, cached failure, and model parameters held through one Run and updated for the next. Configuration and endpoint tests cover merging and Key routing; session tests cover queue timing and handoff, interrupted or failed transactions, and late Worker replies. Record these as deterministic checks, distinct from real Edge lifecycle and live service observations.
+- `npm test` uses the real Pi loop and packaged QuickJS WASM with controlled boundaries. Record these as deterministic checks, distinct from real Edge lifecycle and live service observations.

@@ -9,6 +9,7 @@ export interface ModelChoice extends ModelRef {
 }
 
 export const subscriptionProviderId = 'openai';
+export const subscriptionApi = 'openai-responses';
 export const modelKey = ({ provider, id }: ModelRef) => `${provider}/${id}`;
 export const catalogIsFresh = (checkedAt: number) => Date.now() - checkedAt < 4 * 60 * 60 * 1000;
 

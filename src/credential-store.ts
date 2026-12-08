@@ -66,8 +66,8 @@ export function credentialStore() {
     saveAccountCatalog: (value: AccountModelCatalog, signal: AbortSignal) => write('account-model-catalog', value, signal),
     readParameterCatalog: () => read<ParameterModelCatalog>('parameter-model-catalog'),
     saveParameterCatalog: (value: ParameterModelCatalog) => write('parameter-model-catalog', value),
-    authorizationPending: () => read<boolean>('authorization-pending'),
-    beginAuthorization: () => write('authorization-pending', true),
+    authorizationPending: () => read<string | true>('authorization-pending'),
+    beginAuthorization: (attemptId: string) => write('authorization-pending', attemptId),
     endAuthorization: () => write('authorization-pending', undefined),
     async hostId() {
       const existing = await read<string>('host-id');

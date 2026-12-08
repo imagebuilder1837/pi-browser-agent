@@ -64,6 +64,19 @@ test('manual address change keeps the saved Key and an earlier export still impo
   });
 });
 
+test('an address edit that omits the Key keeps the concurrent rotation, but an explicit clear wins', () => {
+  const initial = importFile(emptyConfiguration(), file).configuration;
+  const { apiKey: _loadedKey, ...form } = initial.providers.work;
+  const rotated = updateConfiguration(initial, { kind: 'save-provider', previousId: 'work', id: 'work',
+    provider: { ...form, apiKey: 'rotated-fixture-key' } }).configuration;
+  const edit = { kind: 'save-provider', previousId: 'work', id: 'work', provider: { ...form, baseUrl: 'https://moved.test/v1' } };
+  const saved = updateConfiguration(rotated, edit);
+  assert.equal(saved.addressChanged, true);
+  assert.equal(saved.configuration.providers.work.apiKey, 'rotated-fixture-key');
+  const cleared = updateConfiguration(rotated, { ...edit, provider: { ...edit.provider, apiKey: '' } });
+  assert.equal(cleared.configuration.providers.work.apiKey, undefined);
+});
+
 test('invalid JSON and unsupported versions are file-level errors', () => {
   for (const [json, reason] of [['{', 'syntax'], ['{"schemaVersion":2,"providers":{}}', 'version']]) {
     const result = updateConfiguration(emptyConfiguration(), { kind: 'import', json });

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { executeCode } from '../src/codemode.ts';
+import { configurationPort, configurationRuntime } from '../src/configuration-runtime.ts';
 import { credentialStore } from '../src/credential-store.ts';
+import { customProviderRequest } from '../src/custom-provider.ts';
 import { sessionStore } from '../src/session-store.ts';
 import { createSessions } from '../src/sessions.ts';
-import { createSubscription } from '../src/subscription.ts';
+import { createSubscription, SubscriptionAccessError } from '../src/subscription.ts';
+import { browserEvent } from './support/browser-events.mjs';
 import { browserWorker } from './support/browser-worker.mjs';
 import { answer, subscriptionFixture, toolCall, toolCalls } from './support/pi-responses.mjs';
 
@@ -96,6 +99,126 @@ test('renaming a Provider changes the persisted Session model while a live Run k
   await reopened.untilStatus(sessionId, 'completed');
   assert.deepEqual([...live.requests, ...reopened.requests].map(({ ref }) => ref),
     [original, original, { ...original, provider: 'renamed' }]);
+});
+
+for (const restart of [false, true]) {
+  test(`a partial Provider rename prevents old ID reuse until Session recovery ${restart ? 'after restart' : 'in the live backend'}`,
+    { timeout: 10000 }, async t => {
+      globalThis.indexedDB = new IDBFactory();
+      const runtime = { id: 'fixture', getURL: path => `chrome-extension://fixture/${path}` };
+      globalThis.chrome = { runtime };
+      t.after(() => { delete globalThis.chrome; delete globalThis.indexedDB; });
+      const original = { provider: 'original', id: 'vendor/model' };
+      const renamed = { ...original, provider: 'renamed' };
+      const originalProvider = { baseUrl: 'https://original.test/v1', apiKey: 'original-test-key', models: [{ id: original.id }] };
+      const replacement = { ...originalProvider, baseUrl: 'https://replacement.test/v1', apiKey: 'replacement-test-key' };
+      const requests = [];
+      function backend() {
+        const configuration = configurationRuntime(rename => sessions.renameProvider(rename), () => {});
+        const sessions = createSessions({ store: sessionStore(), changed() {},
+          resolveModel: ref => customProviderRequest(configuration.current(), ref, (url, init) => {
+            requests.push([String(url), new Headers(init.headers).get('authorization')]);
+            return answer('fixture reply');
+          }), executeCode() { assert.fail('Unexpected tool call'); },
+        });
+        const replies = [];
+        const panel = { send: message => replies.push(message), connected: () => true };
+        function settings() {
+          let reply = Promise.withResolvers();
+          const onMessage = browserEvent();
+          assert.equal(configuration.connect({ name: configurationPort, sender: { id: runtime.id, url: runtime.getURL('settings.html') },
+            onMessage, onDisconnect: browserEvent(), postMessage: message => reply.resolve(message) }), true);
+          return { initial: reply.promise, send(change) { reply = Promise.withResolvers(); onMessage.emit(change); return reply.promise; } };
+        }
+        return { configuration, sessions, replies, settings,
+          view: id => sessions.views().find(item => item.id === id),
+          command: (input, revision = configuration.providerRevision()) => sessions.command(input, panel,
+            () => configuration.isCurrentProvider(input.model.provider, revision)),
+        };
+      }
+      const live = backend();
+      await live.sessions.ready;
+      const first = live.sessions.views()[0].id;
+      const second = 'second-session';
+      await live.command({ kind: 'create-session', sessionId: second });
+      const settings = live.settings();
+      await settings.initial;
+      await settings.send({ kind: 'save-provider', id: original.provider, provider: originalProvider });
+      for (const sessionId of [first, second]) await live.command({ kind: 'select-model', sessionId, model: original });
+      const staleRevision = live.configuration.providerRevision();
+      let fail = true;
+      const put = IDBObjectStore.prototype.put;
+      t.mock.method(IDBObjectStore.prototype, 'put', function (value, ...args) {
+        const request = put.call(this, value, ...args);
+        if (fail && value.id === second && value.model?.provider === renamed.provider) {
+          request.addEventListener('success', () => this.transaction.abort());
+        }
+        return request;
+      });
+      assert.equal((await settings.send({ kind: 'save-provider', previousId: original.provider, id: renamed.provider,
+        provider: originalProvider })).kind, 'configuration-unavailable');
+      assert.deepEqual(live.view(first).model, renamed);
+      assert.deepEqual(live.view(second).model, original);
+      const active = restart ? backend() : live;
+      await active.configuration.ready;
+      const editor = restart ? active.settings() : settings;
+      if (restart) assert.equal((await editor.initial).kind, 'configuration-unavailable');
+      const reuse = { kind: 'import', json: JSON.stringify({ schemaVersion: 1, providers: { original: replacement } }) };
+      assert.equal((await editor.send(reuse)).kind, 'configuration-unavailable');
+      const run = (id, model) => ({ kind: 'run', sessionId: second, id, text: id, windowId: originWindow, model });
+      await active.command(run('blocked before recovery', original));
+      assert.equal(active.replies.at(-1).reason, 'command-rejected');
+      assert.deepEqual(requests, []);
+
+      fail = false;
+      assert.equal((await editor.send(reuse)).kind, 'configuration-result');
+      assert.deepEqual(active.view(second).model, renamed);
+      if (!restart) {
+        await active.command({ kind: 'select-model', sessionId: second, model: original }, staleRevision);
+        assert.equal(active.replies.at(-1).reason, 'command-rejected');
+        await active.command(run('stale after reuse', original), staleRevision);
+        assert.equal(active.replies.at(-1).reason, 'command-rejected');
+        assert.deepEqual(active.view(second).model, renamed);
+      }
+      await active.command(run('send on recovered route', active.view(second).model));
+      await waitFor(() => active.view(second).run?.status === 'completed');
+      assert.deepEqual(requests, [['https://original.test/v1/responses', 'Bearer original-test-key']]);
+      await active.command(run('explicitly choose replacement', original));
+      await waitFor(() => active.view(second).run?.status === 'completed');
+      assert.deepEqual(requests.at(-1), ['https://replacement.test/v1/responses', 'Bearer replacement-test-key']);
+    });
+}
+
+test('concurrent failed Runs persist their own redacted model request errors', { timeout: 10000 }, async () => {
+  const receivedHttp = Promise.withResolvers();
+  const releaseHttp = Promise.withResolvers();
+  const http = { ...model, id: 'http-error' };
+  const refresh = { ...model, id: 'refresh-error' };
+  const storage = disk();
+  const host = fixture((_body, ref) => {
+    if (ref.id !== http.id) assert.fail('An access failure must not send a model request');
+    receivedHttp.resolve();
+    return releaseHttp.promise;
+  }, { storage, subscriptionOptions: ref => ref.id === refresh.id ? {
+    access: { async getAccessToken() { throw new SubscriptionAccessError('refresh-failed'); }, assertCanRequest() {} },
+  } : undefined });
+  const first = await host.initialSession();
+  const second = 'other-session';
+  const panel = host.panel();
+  await panel.command(second, { kind: 'create-session' });
+  await start(panel, first, 'Send first request', http);
+  await receivedHttp.promise;
+  await start(panel, second, 'Send second request', refresh);
+  await host.untilStatus(second, 'failed');
+  releaseHttp.resolve(Response.json({ error: { message: 'fixture secret and https://private.test/path' } }, { status: 429 }));
+  await host.untilStatus(first, 'failed');
+  const reopened = fixture(() => answer('retry completed'), { storage });
+  await reopened.sessions.ready;
+  assert.deepEqual(reopened.view(first).run.requestError, { kind: 'model-http', status: 429 });
+  assert.deepEqual(reopened.view(second).run.requestError, { kind: 'refresh-failed' });
+  assert.doesNotMatch(JSON.stringify(reopened.sessions.views()), /fixture secret|private\.test/);
+  await start(reopened.panel(), first, 'Retry first request', http);
+  assert.equal((await reopened.untilStatus(first, 'completed')).run.requestError, undefined);
 });
 
 test('a Run borrows subscription parameters without changing the selected ID, freezes them across a tool call, and gets fresh auth', { timeout: 10000 }, async () => {
@@ -394,7 +517,8 @@ test('sign-out lets the current model and tools settle, then stops only the next
   t.after(() => { delete globalThis.indexedDB; });
   await credentialStore().save({ accountId: 'fixture-account', clientId: 'fixture-client', access: 'fixture-access',
     expiresAt: Number.MAX_SAFE_INTEGER, scope: ['chatgpt.tokens.use.direct'] });
-  const subscription = createSubscription({ async open() { assert.fail('Unexpected authorization'); }, async close() {} }, () => {});
+  const subscription = createSubscription({ async open() { assert.fail('Unexpected authorization'); }, async close() {},
+    async closeOrphan() { assert.fail('Unexpected authorization recovery'); } }, () => {});
   await subscription.restore();
   const storage = disk();
   const working = Promise.withResolvers();

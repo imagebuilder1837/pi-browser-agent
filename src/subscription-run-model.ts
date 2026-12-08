@@ -2,17 +2,17 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { mergeModelParameters, type ModelParameters } from './configuration.ts';
-import { subscriptionProviderId, type ModelOption } from './model-options.ts';
+import { subscriptionApi, subscriptionProviderId, type ModelOption } from './model-options.ts';
 import { defaultModelParameters, modelRequest } from './model-request.ts';
 import { subscriptionResource } from './openai-addresses.ts';
 import type { RunModel } from './run.ts';
-import { subscriptionSignedOut, type SubscriptionRunAccess } from './subscription.ts';
+import { SubscriptionAccessError, subscriptionSignedOut, type SubscriptionAccessErrorCode, type SubscriptionRunAccess } from './subscription.ts';
 
 const subscriptionModels = createModels();
 subscriptionModels.setProvider(openaiProvider());
 
 const bundled = subscriptionModels.getModels(subscriptionProviderId);
-const isResponses = (model: Model<Api> | undefined): model is Model<'openai-responses'> => model?.api === 'openai-responses';
+const isResponses = (model: Model<Api> | undefined): model is Model<typeof subscriptionApi> => model?.api === subscriptionApi;
 
 export function subscriptionModelResolver(available: readonly ModelOption[], online: readonly Model<Api>[]) {
   const catalog = new Map([...bundled, ...online].map(model => [model.id, model]));
@@ -24,8 +24,8 @@ export function subscriptionModelResolver(available: readonly ModelOption[], onl
     const estimated = !isResponses(exact);
     const source = estimated ? reference : exact;
     // The subscription transport owns request headers and omits unsupported sampling fields.
-    const base: Model<'openai-responses'> = { ...(source ?? defaultModelParameters()), id, name, provider: subscriptionProviderId,
-      api: 'openai-responses', baseUrl: subscriptionResource, headers: undefined, samplingParams: undefined,
+    const base: Model<typeof subscriptionApi> = { ...(source ?? defaultModelParameters()), id, name, provider: subscriptionProviderId,
+      api: subscriptionApi, baseUrl: subscriptionResource, headers: undefined, samplingParams: undefined,
       samplingParamsByThinkingLevel: undefined };
     const model = mergeModelParameters(base, overrides);
     model.compat = { ...model.compat, supportsAdditionalTools: true, supportsMidConvoSystemMessages: true,
@@ -34,16 +34,20 @@ export function subscriptionModelResolver(available: readonly ModelOption[], onl
   };
 }
 
-export function subscriptionRunModel(model: Model<'openai-responses'>, access: SubscriptionRunAccess, transport = fetch): RunModel {
+export function subscriptionRunModel(model: Model<typeof subscriptionApi>, access: SubscriptionRunAccess, transport = fetch): RunModel {
   let stopped = false;
+  let accessError: SubscriptionAccessErrorCode | undefined;
   function denied(error: unknown): never {
     // Pi can turn a transport rejection into a streamed error; retain why this request was denied.
     if (error === subscriptionSignedOut) stopped = true;
+    if (error instanceof SubscriptionAccessError) accessError = error.code;
     throw error;
   }
   const request = modelRequest(model, subscriptionModels, (target, init) => {
     try { access.assertCanRequest(); } catch (error) { denied(error); }
     return transport(target, init);
   }, { getAccessToken: () => access.getAccessToken().catch(denied) });
-  return { ...request, stoppedAtRequest: () => stopped };
+  return { ...request, stoppedAtRequest: () => stopped,
+    stream(...args) { accessError = undefined; return request.stream(...args); },
+    requestError: () => accessError ? { kind: accessError } : request.requestError?.() };
 }

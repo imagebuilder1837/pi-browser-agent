@@ -1,7 +1,7 @@
 import type { Model } from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import type { ProviderApi } from './configuration.ts';
-import type { RunModel } from './run.ts';
+import type { ModelRequestError, RunModel } from './run.ts';
 
 export const defaultModelParameters = (): Pick<Model<ProviderApi>, 'reasoning' | 'input' | 'contextWindow' | 'maxTokens' | 'cost'> => ({
   reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 16384,
@@ -13,7 +13,9 @@ export function modelRequest(model: Model<ProviderApi>, models: Models, transpor
   anonymous?: boolean;
 }): RunModel {
   const endpoint = `${model.baseUrl}/${model.api === 'openai-responses' ? 'responses' : 'chat/completions'}`;
-  return { model, async stream(activeModel, context, options) {
+  let requestError: ModelRequestError | undefined;
+  return { model, requestError: () => requestError, async stream(activeModel, context, options) {
+    requestError = undefined;
     const signal = options?.signal;
     signal?.throwIfAborted();
     const apiKey = await authorization.getAccessToken?.();
@@ -24,17 +26,24 @@ export function modelRequest(model: Model<ProviderApi>, models: Models, transpor
         const payload = (await options?.onPayload?.(body, m) ?? body) as { input: { role?: string }[] };
         return { ...payload, input: payload.input.map(item => item.role === 'system' ? { ...item, role: 'developer' } : item) };
       } : options?.onPayload,
-      fetch: (target, init) => {
+      async fetch(target, init) {
         signal?.throwIfAborted();
         if (String(target) !== endpoint) throw new Error('Unexpected model endpoint');
-        const request = { ...init, credentials: 'omit', cache: 'no-store', redirect: 'error' } as const;
+        const request: RequestInit = { ...init, credentials: 'omit', cache: 'no-store', redirect: 'error' };
         if (authorization.anonymous) {
           // The OpenAI SDK requires an internal key even when the endpoint accepts anonymous requests.
           const headers = new Headers(init?.headers);
           headers.delete('authorization');
-          return transport(target, { ...request, headers });
+          request.headers = headers;
         }
-        return transport(target, request);
+        try {
+          const response = await transport(target, request);
+          if (!response.ok) requestError = { kind: 'model-http', status: response.status };
+          return response;
+        } catch (error) {
+          requestError = { kind: 'model-network' };
+          throw error;
+        }
       },
     });
   } };

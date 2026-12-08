@@ -18,9 +18,9 @@ const settings = new Set<chrome.runtime.Port>();
 const subscription = createSubscription({
   open: request => serviceWorker({ kind: 'open-authorization', request }),
   close: attemptId => serviceWorker({ kind: 'close-authorization', attemptId }),
+  closeOrphan: async attemptId => (await serviceWorker({ kind: 'close-orphaned-authorization', attemptId })).orphanClosed === true,
 }, publish);
-const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
-  .then(result => subscription.restore(result?.orphanClosed));
+const subscriptionReady = subscription.restore();
 const configuration = configurationRuntime(rename => sessions.renameProvider(rename), publishPanels);
 const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
   resolveModel(ref) {
@@ -124,6 +124,7 @@ chrome.runtime.onConnect.addListener(port => {
       post(port, { subscription: subscription.view() });
       settings.add(port);
       port.onMessage.addListener(command => { void settingsCommand(command); });
+      if (subscription.view().authorizationNeedsConfirmation) void subscription.recoverAuthorization();
       void subscription.refreshModels();
     });
   }

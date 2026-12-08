@@ -10,9 +10,15 @@ import { exchangeTokens, parseTokens, renewCredential, revokeCredential, subscri
 const dynamicClient = 'dynamic_agent_client';
 const planScope = 'chatgpt.tokens.use.direct';
 type SignInMode = 'sign-in' | 'enable-usage' | 'switch-account';
+type RenewalErrorCode = 'storage-failed' | 'refresh-failed' | 'refresh-invalid';
+export type SubscriptionAccessErrorCode = RenewalErrorCode | 'subscription-unavailable';
+export class SubscriptionAccessError extends Error {
+  readonly code: SubscriptionAccessErrorCode;
+  constructor(code: SubscriptionAccessErrorCode) { super(code); this.code = code; }
+}
 type SubscriptionNotice = 'authorization-open-failed' | 'authorization-closed' | 'authorization-cancelled' |
   'authorization-timeout' | 'authorization-denied' | 'authorization-invalid' | 'authorization-interrupted' |
-  'token-exchange-failed' | 'identity-failed' | 'storage-failed' | 'refresh-failed' | 'refresh-invalid' | 'models-empty';
+  'token-exchange-failed' | 'identity-failed' | 'models-empty' | RenewalErrorCode;
 export interface SubscriptionView {
   status: 'signed-out' | 'connected' | 'missing-usage' | 'expired' | 'signing-out' | 'storage-unavailable';
   authorizing: boolean;
@@ -55,6 +61,7 @@ const registrationOf = ({ clientId, accountId, email }: SubscriptionRegistration
 export function createSubscription(tabs: {
   open(input: AuthorizationTabRequest): Promise<unknown>;
   close(attemptId: string): Promise<unknown>;
+  closeOrphan(attemptId: string): Promise<boolean>;
 }, publish: () => void) {
   const store = credentialStore();
   const parameters = parameterCatalog(store, publish);
@@ -63,6 +70,7 @@ export function createSubscription(tabs: {
   let restored = false;
   let attempt: Attempt | undefined;
   let authorizationNeedsConfirmation = false;
+  let authorizationRecovery: Promise<void> | undefined;
   let refresh: Refresh | undefined;
   let refreshUncertain = false;
   let signOutTask: Promise<void> | undefined;
@@ -94,10 +102,10 @@ export function createSubscription(tabs: {
         ? { local: signOutFailed ? 'failed' : 'pending', remote: signOutRevocation ?? (signOutFailed ? 'unconfirmed' : 'pending') } : undefined,
       models: status === 'connected' ? accountCatalog?.models ?? [] : [], refreshingModels };
   }
-  function report(nextNotice: SubscriptionNotice) {
+  function report(nextNotice: RenewalErrorCode) {
     notice = nextNotice;
     publish();
-    return new Error(nextNotice);
+    return new SubscriptionAccessError(nextNotice);
   }
   async function saveRenewal(previous: SubscriptionCredential, current: Refresh) {
     const outcome = await current.outcome;
@@ -119,12 +127,12 @@ export function createSubscription(tabs: {
     if ('state' in next) throw report('refresh-invalid');
     if (notice === 'refresh-failed' || notice === 'storage-failed') notice = undefined;
     publish();
-    if (!next.scope.includes(planScope)) throw new Error('Subscription usage permission is unavailable');
+    if (!next.scope.includes(planScope)) throw new SubscriptionAccessError('subscription-unavailable');
     return next.access;
   }
   async function getAccessToken() {
     const previous = credential();
-    if (!previous || connectionStatus() !== 'connected') throw new Error('Subscription access is unavailable');
+    if (!previous || connectionStatus() !== 'connected') throw new SubscriptionAccessError('subscription-unavailable');
     const now = Date.now();
     if (previous.expiresAt > now) return previous.access;
     if (!previous.refresh) {
@@ -150,7 +158,7 @@ export function createSubscription(tabs: {
     const signal = runAuthorization.signal;
     function assertCanRequest() {
       signal.throwIfAborted();
-      if (connectionStatus() !== 'connected') throw new Error('Subscription access is unavailable');
+      if (connectionStatus() !== 'connected') throw new SubscriptionAccessError('subscription-unavailable');
     }
     return { assertCanRequest, async getAccessToken() {
       assertCanRequest();
@@ -214,7 +222,7 @@ export function createSubscription(tabs: {
     try {
       const host = await store.hostId();
       current.controller.signal.throwIfAborted();
-      await store.beginAuthorization();
+      await store.beginAuthorization(current.id);
       failure = 'authorization-open-failed';
       const authorize = new URL('/api/accounts/authorize', authorizationIssuer);
       authorize.search = new URLSearchParams({
@@ -232,7 +240,11 @@ export function createSubscription(tabs: {
   }
   async function authorizationEvent(event: AuthorizationEvent) {
     const current = attempt;
-    if (!current || current.finishing || event.attemptId !== current.id) return;
+    if (!current) {
+      if (authorizationNeedsConfirmation && event.kind === 'authorization-closed') await recoverAuthorization();
+      return;
+    }
+    if (current.finishing || event.attemptId !== current.id) return;
     if (event.kind === 'authorization-closed') return finish(current, 'authorization-closed');
     if (current.exchanging || event.state !== current.state) return;
     if (event.denied) return finish(current, 'authorization-denied');
@@ -266,7 +278,7 @@ export function createSubscription(tabs: {
       failure = 'storage-failed';
       await store.save(next, signal);
       record = next;
-      runAuthorization.abort(new Error('Subscription authorization changed'));
+      runAuthorization.abort(new SubscriptionAccessError('subscription-unavailable'));
       runAuthorization = new AbortController();
       cancelModelRequest();
       signOutRevocation = undefined;
@@ -305,17 +317,36 @@ export function createSubscription(tabs: {
     return signOutTask;
   }
 
-  return {
-    view, getAccessToken, runAccess, signIn, refreshModels, parameterModels: parameters.models, authorizationEvent, signOut,
-    async restore(orphanClosed = false) {
-      try { record = await store.read(); restored = true; }
-      catch { notice = 'storage-failed'; }
+  function recoverAuthorization(confirmClosed = false) {
+    const recovery = (authorizationRecovery ?? Promise.resolve()).then(async () => {
+      if (attempt) return;
       try {
-        if (await store.authorizationPending()) {
-          if (orphanClosed) { await store.endAuthorization(); notice = 'authorization-interrupted'; }
-          else authorizationNeedsConfirmation = true;
+        const pending = await store.authorizationPending();
+        if (attempt) return;
+        if (!pending) {
+          if (!authorizationNeedsConfirmation) return;
+          authorizationNeedsConfirmation = false;
+          notice = 'authorization-interrupted';
+        } else {
+          authorizationNeedsConfirmation = true;
+          if (confirmClosed || typeof pending === 'string' && await tabs.closeOrphan(pending)) {
+            await store.endAuthorization();
+            authorizationNeedsConfirmation = false;
+            notice = 'authorization-interrupted';
+          }
         }
       } catch { notice = 'storage-failed'; authorizationNeedsConfirmation = true; }
+      publish();
+    }).finally(() => { if (authorizationRecovery === recovery) authorizationRecovery = undefined; });
+    return authorizationRecovery = recovery;
+  }
+
+  return {
+    view, getAccessToken, runAccess, signIn, refreshModels, parameterModels: parameters.models, authorizationEvent, signOut, recoverAuthorization,
+    async restore() {
+      try { record = await store.read(); restored = true; }
+      catch { notice = 'storage-failed'; }
+      await recoverAuthorization();
       if (record && 'state' in record && record.state === 'signing-out') {
         signOutRevocation = 'unconfirmed';
         await clearSignedOut(record, signOutRevocation);
@@ -323,11 +354,8 @@ export function createSubscription(tabs: {
       await Promise.all([parameters.ready, store.readAccountCatalog().then(value => { accountCatalog = value; }).catch(() => {})]);
       publish();
     },
-    async confirmAuthorizationClosed() {
-      if (!authorizationNeedsConfirmation) return;
-      try { await store.endAuthorization(); authorizationNeedsConfirmation = false; notice = 'authorization-interrupted'; }
-      catch { notice = 'storage-failed'; }
-      publish();
+    confirmAuthorizationClosed() {
+      if (authorizationNeedsConfirmation) return recoverAuthorization(true);
     },
     cancel() { if (attempt) return finish(attempt, 'authorization-cancelled'); },
   };

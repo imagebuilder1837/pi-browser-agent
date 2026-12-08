@@ -3,8 +3,9 @@ import { OpenAICompletionsCompatSchema, OpenAIResponsesCompatSchema } from '@ear
 import { ModelCostSchema, ModelInputLimitsSchema, ModelInputModalitySchema, ThinkingLevelMapSchema } from '@earendil-works/pi-ai/providers/model-schema';
 import { arr, bool, compile, int, str } from '@earendil-works/pi-schema';
 
-import { subscriptionProviderId } from './model-options.ts';
-export const providerApis = ['openai-responses', 'openai-completions'] as const;
+import { subscriptionApi, subscriptionProviderId } from './model-options.ts';
+export const defaultProviderApi = 'openai-responses';
+export const providerApis = [defaultProviderApi, 'openai-completions'] as const;
 export type ProviderApi = typeof providerApis[number];
 export type ModelParameters = Partial<Pick<Model<ProviderApi>, 'name' | 'reasoning' | 'thinkingLevelMap' |
   'input' | 'inputLimits' | 'contextWindow' | 'maxTokens' | 'compat'>> & { cost?: Partial<ModelCost> };
@@ -53,7 +54,7 @@ const own = <T>(value: Record<string, T>, key: string) => Object.hasOwn(value, k
 const identifier = (value: unknown): value is string => typeof value === 'string' && !!value &&
   value === value.trim() && !/[\x00-\x1f\x7f]/.test(value);
 const providerId = (value: unknown): value is string => identifier(value) && !value.includes('/');
-const providerApi = (value: unknown): value is ProviderApi => value === providerApis[0] || value === providerApis[1];
+const providerApi = (value: unknown): value is ProviderApi => providerApis.some(api => api === value);
 
 export function normalizedBaseUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim()) || /[\\\x00-\x20\x7f]/.test(value.trim())) return;
@@ -140,7 +141,7 @@ function mergeModels(current: ConfiguredModel[], raw: unknown, api: ProviderApi,
 
 function mergeProvider(raw: Fields, current: CustomProvider | undefined, path: string, report: Report, importing: boolean): CustomProvider | undefined {
   let name = current?.name;
-  let api = current?.api ?? providerApis[0];
+  let api = current?.api ?? defaultProviderApi;
   if ('name' in raw) {
     if (typeof raw.name === 'string' && (raw.name.trim() || !importing)) name = raw.name.trim() || undefined;
     else report(`${path}.name`);
@@ -197,7 +198,7 @@ function importConfiguration(current: Configuration, json: string, report: Repor
         for (const [modelId, fields] of Object.entries(value.modelOverrides)) {
           const field = `${path}.modelOverrides.${modelId}`;
           if (!identifier(modelId) || !record(fields)) { report(field); continue; }
-          modelOverrides.set(modelId, mergeModelParameters(modelOverrides.get(modelId) ?? {}, modelParameters(fields, providerApis[0], field, report)));
+          modelOverrides.set(modelId, mergeModelParameters(modelOverrides.get(modelId) ?? {}, modelParameters(fields, subscriptionApi, field, report)));
         }
         configuration.providers[id] = { modelOverrides: Object.fromEntries(modelOverrides) };
       } else {
@@ -218,7 +219,7 @@ export function updateConfiguration(current: Configuration, change: Configuratio
   if (change.kind === 'save-general') return typeof change.swapSteeringAndFollowUp === 'boolean'
     ? { configuration: { ...current, settings: { swapSteeringAndFollowUp: change.swapSteeringAndFollowUp } } } : {};
   if (change.kind === 'save-subscription-overrides') {
-    const models = mergeModels([], change.models, providerApis[0], 'models', report);
+    const models = mergeModels([], change.models, subscriptionApi, 'models', report);
     const modelOverrides = Object.fromEntries(models.map(({ id, ...parameters }) => [id, parameters]));
     return issues.length ? { issues } : { configuration: { ...current,
       providers: { ...current.providers, [subscriptionProviderId]: { modelOverrides } } } };

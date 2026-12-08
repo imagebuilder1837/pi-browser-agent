@@ -43,7 +43,7 @@ chrome.runtime.onMessage.addListener((message: ServiceWorkerCommand & { to?: str
   else if (sender.url === offscreenUrl) {
     if (message.kind === 'open-authorization') task = authorization.open(message.request);
     else if (message.kind === 'close-authorization') task = authorization.close(message.attemptId);
-    else if (message.kind === 'close-orphaned-authorization') task = authorization.closeOrphan();
+    else if (message.kind === 'close-orphaned-authorization') task = authorization.closeOrphan(message.attemptId);
     else return;
   } else return;
   void task.then(orphanClosed => respond({ ok: true, orphanClosed }), () => respond({ ok: false }));

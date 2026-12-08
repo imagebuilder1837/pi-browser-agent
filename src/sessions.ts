@@ -68,8 +68,8 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
   const turns = new Map<string, Promise<void>>();
   const returns = new Map<string, { sessionId: string; panel: SessionPanel }>();
 
-  async function save(session: SessionRecord) {
-    await store.save(session);
+  async function save(session: SessionRecord, durability?: IDBTransactionDurability) {
+    await store.save(session, durability);
     rows.set(session.id, session);
   }
   const ready = (async () => {
@@ -217,8 +217,9 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
     await inSession(sessionId, async () => {
       const current = rows.get(sessionId)!;
       const status = active.storageFailed ? 'failed' : result.status;
+      const requestError = !active.storageFailed && result.status === 'failed' ? result.requestError : undefined;
       try {
-        await save({ ...current, run: { id: active.id, status }, queue: current.queue.map(item =>
+        await save({ ...current, run: { id: active.id, status, ...(requestError && { requestError }) }, queue: current.queue.map(item =>
           item.state === 'waiting' || item.state === 'taken' ? review(item) : item) });
       } catch { /* Keep the last committed record so a new Offscreen can recover it. */ }
       finally {
@@ -315,7 +316,8 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
     await Promise.all([...rows.keys()].map(id => inSession(id, async () => {
       const session = rows.get(id)!;
       if (session.model?.provider === from) {
-        await save({ ...session, model: { ...session.model, provider: to } });
+        // Configuration can clear its rename record as soon as every rewritten Session is durable.
+        await save({ ...session, model: { ...session.model, provider: to } }, 'strict');
       }
     })));
     changed();

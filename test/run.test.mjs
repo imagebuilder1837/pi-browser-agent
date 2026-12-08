@@ -6,6 +6,7 @@ import { runPrompt } from '../src/run.ts';
 import { answer, subscriptionFixture, toolCall } from './support/pi-responses.mjs';
 import { browserWorker } from './support/browser-worker.mjs';
 import { browserEvent } from './support/browser-events.mjs';
+import { browserDebugger } from './support/browser-debugger.mjs';
 
 const marker = 'fixture-only-marker-6f1';
 const target = 'http://127.0.0.1/target';
@@ -20,22 +21,14 @@ function launch({ code, evaluatePage = async () => marker, signal = new AbortCon
     { id: 13, windowId: 1, url: 'http://127.0.0.1:50001/auth/callback', active: false },
   ];
   const evaluations = [];
-  const events = browserEvent();
   const browser = {
     tabs: { query: async () => tabs, get: async id => tabs.find(tab => tab.id === id), onRemoved: browserEvent() },
-    debugger: {
-      attach: async () => {}, detach: async () => {}, onEvent: events, onDetach: browserEvent(),
-      sendCommand: async ({ tabId }, name, params) => {
-        if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'doc', url: target } } };
-        if (name === 'Runtime.enable') events.emit({ tabId }, 'Runtime.executionContextCreated', {
-          context: { id: 1, uniqueId: 'target', auxData: { frameId: 'main', isDefault: true } },
-        });
-        if (name === 'Runtime.callFunctionOn') {
-          evaluations.push({ tabId, source: params.functionDeclaration });
-          return { result: { type: 'string', value: await evaluatePage() } };
-        }
-      },
-    },
+    debugger: browserDebugger({ id: 'main', loaderId: 'doc', url: target }, async (name, params, _emit, { tabId }) => {
+      if (name === 'Runtime.callFunctionOn') {
+        evaluations.push({ tabId, source: params.functionDeclaration });
+        return { result: { type: 'string', value: await evaluatePage() } };
+      }
+    }),
   };
   const invoke = createBrowserTools(browser, async () => new Set([11]), async () => 'epoch')({ sessionId: 'session', windowId: 1 });
   const requests = [];

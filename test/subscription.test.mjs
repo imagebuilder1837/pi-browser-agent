@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { authorizationTabs } from '../src/authorization-tab.ts';
 import { credentialStore } from '../src/credential-store.ts';
 import { authorizationIssuer } from '../src/openai-addresses.ts';
 import { runPrompt } from '../src/run.ts';
 import { createSubscription } from '../src/subscription.ts';
 import { answer, subscriptionFixture } from './support/pi-responses.mjs';
+import { browserEvent } from './support/browser-events.mjs';
 
 const planScope = 'chatgpt.tokens.use.direct';
 const legacy = { access: 'fixture-access-0', refresh: 'fixture-refresh-0', expiresAt: 10000, scope: [planScope],
@@ -54,7 +56,7 @@ async function setup(t, transport, seed = legacy) {
 
 function launch(publish = () => {}) {
   const tabs = [];
-  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {} }, publish);
+  const subscription = createSubscription({ async open(tab) { tabs.push(tab); }, async close() {}, async closeOrphan() { return false; } }, publish);
   return { subscription, tabs };
 }
 
@@ -153,7 +155,7 @@ test('an in-flight model network error remains failed after sign-out', { timeout
   await subscription.signOut();
   assert.equal(signal.aborted, false);
   response.reject(new TypeError('Fixture network failure'));
-  assert.deepEqual(await pending, { status: 'failed' });
+  assert.deepEqual(await pending, { status: 'failed', requestError: { kind: 'model-network' } });
 });
 
 test('subscription preserves credentials after temporary renewal failure and reuses the registration after definite rejection', { timeout: 5000 }, async t => {
@@ -161,13 +163,15 @@ test('subscription preserves credentials after temporary renewal failure and reu
   await setup(t, () => temporary ? new Response(null, { status: 503 }) : Response.json({ error: 'invalid_grant' }, { status: 400 }));
   const { subscription } = launch();
   await subscription.restore();
-  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: subscription.runAccess() })), { status: 'failed' });
+  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: subscription.runAccess() })),
+    { status: 'failed', requestError: { kind: 'refresh-failed' } });
   assert.equal(subscription.view().notice, 'refresh-failed');
   assert.equal(subscription.view().status, 'connected');
   temporary = false;
   const { subscription: restored } = launch();
   await restored.restore();
-  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: restored.runAccess() })), { status: 'failed' });
+  assert.deepEqual(await run(subscriptionFixture(unexpectedModelResponse, { access: restored.runAccess() })),
+    { status: 'failed', requestError: { kind: 'refresh-invalid' } });
   assert.equal(restored.view().notice, 'refresh-invalid');
   assert.equal(restored.view().status, 'expired');
   const clean = launch();
@@ -227,6 +231,63 @@ test('subscription retains the usage-disabled connection after cancelled and int
   await restored.confirmAuthorizationClosed();
   assert.equal(restored.view().authorizationNeedsConfirmation, false);
   await subscription.cancel();
+});
+
+test('authorization recovery accepts only matching browser-session closure evidence or explicit confirmation', { timeout: 5000 }, async t => {
+  await setup(t, () => assert.fail('Recovery must not send a token request'), { ...legacy, scope: ['openid'] });
+  const removed = [];
+  const onRemoved = browserEvent();
+  let state = {};
+  let cannotReadRegistry = false;
+  globalThis.chrome = {
+    storage: { session: {
+      async get(key) {
+        if (cannotReadRegistry) throw new Error('Registry unavailable');
+        return { [key]: structuredClone(state[key]) };
+      },
+      async set(entries) { Object.assign(state, structuredClone(entries)); },
+    } },
+    tabs: { onRemoved, onReplaced: browserEvent(), onUpdated: browserEvent(), async create() { return { id: 17 }; },
+      async update() {}, async remove(id) { removed.push(id); onRemoved.emit(id); } },
+  };
+  t.after(() => { delete globalThis.chrome; });
+  const tabs = authorizationTabs(() => {});
+  const store = credentialStore();
+  const orphan = async attemptId => {
+    await store.beginAuthorization(attemptId);
+    await tabs.open({ attemptId, url: `${authorizationIssuer}/api/accounts/authorize`, redirect: 'http://127.0.0.1:50001/auth/callback' });
+  };
+
+  await orphan('tracked');
+  cannotReadRegistry = true;
+  const recoverable = createSubscription(tabs, () => {});
+  await recoverable.restore();
+  assert.equal(recoverable.view().authorizationNeedsConfirmation, true);
+  assert.deepEqual(removed, []);
+  cannotReadRegistry = false;
+  await recoverable.recoverAuthorization();
+  assert.equal(recoverable.view().authorizationNeedsConfirmation, false);
+  assert.equal(recoverable.view().notice, 'authorization-interrupted');
+  assert.deepEqual(removed, [17]);
+
+  await orphan('already closed');
+  onRemoved.emit(17); // Offscreen was absent when Edge reported the closure.
+  const restored = createSubscription(tabs, () => {});
+  await restored.restore();
+  assert.equal(restored.view().authorizationNeedsConfirmation, false);
+  assert.equal(restored.view().status, 'missing-usage');
+  assert.deepEqual(removed, [17]);
+
+  await orphan('before full restart');
+  state = {}; // Edge discarded the registry; tab 17 may now be a different tab.
+  const restarted = createSubscription(tabs, () => {});
+  await restarted.restore();
+  assert.equal(restarted.view().authorizationNeedsConfirmation, true);
+  assert.deepEqual(removed, [17]);
+  await restarted.confirmAuthorizationClosed();
+  assert.equal(restarted.view().authorizationNeedsConfirmation, false);
+  assert.equal(restarted.view().notice, 'authorization-interrupted');
+  assert.deepEqual(removed, [17]);
 });
 
 test('account and Pi model catalogs persist independent successes; failures keep the previous results and successes replace them', { timeout: 5000 }, async t => {

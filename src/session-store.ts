@@ -1,9 +1,13 @@
 import type { AssistantMessage, ImageContent, UserMessage } from '@earendil-works/pi-ai';
 import type { CodemodeStore } from './codemode.ts';
 import type { ModelRef } from './model-options.ts';
-import type { QueueKind } from './run.ts';
+import type { ModelRequestError, QueueKind } from './run.ts';
 
-export interface RunView { id: string; status: 'running' | 'stopping' | 'completed' | 'stopped' | 'interrupted' | 'failed' }
+export interface RunView {
+  id: string;
+  status: 'running' | 'stopping' | 'completed' | 'stopped' | 'interrupted' | 'failed';
+  requestError?: ModelRequestError;
+}
 export type ToolRecord = { id: string; name: string } & (
   { status: 'intent' | 'started' } | { status: 'succeeded' | 'error'; text: string; images?: ImageContent[] }
 );
@@ -26,7 +30,7 @@ export interface SessionRecord {
 }
 export interface SessionStore {
   load(): Promise<SessionRecord[]>;
-  save(session: SessionRecord): Promise<void>;
+  save(session: SessionRecord, durability?: IDBTransactionDurability): Promise<void>;
 }
 
 export function sessionStore(): SessionStore {
@@ -46,10 +50,10 @@ export function sessionStore(): SessionStore {
         request.onerror = () => reject(request.error);
       });
     },
-    async save(session) {
+    async save(session, durability) {
       const db = await database;
       return new Promise((resolve, reject) => {
-        const tx = db.transaction('sessions', 'readwrite');
+        const tx = db.transaction('sessions', 'readwrite', { durability });
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
         // A whole Session is one transaction: a tool result and its store are visible together.

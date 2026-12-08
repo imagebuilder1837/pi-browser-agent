@@ -22,13 +22,6 @@ export class PendingDialog extends Error {
   }
 }
 
-export function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
-
 export function untilAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
@@ -166,7 +159,7 @@ export class BrowserAction {
     this.checkDialog('before');
     const interrupted = new AbortController();
     this.modalSignal = AbortSignal.any([this.budget, interrupted.signal]);
-    const interrupt = deferred<never>();
+    const interrupt = Promise.withResolvers<never>();
     const listener = (method: string) => {
       if (method !== 'Page.javascriptDialogOpening' || this.budget.aborted) return;
       const dialog = page.dialog!;

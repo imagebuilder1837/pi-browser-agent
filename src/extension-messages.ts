@@ -7,9 +7,9 @@ type ModelCommand = Extract<SessionPanelCommand, { kind: 'run' | 'select-model' 
 export type PanelCommand = Exclude<SessionPanelCommand, ModelCommand> | (ModelCommand & { providerRevision: number }) |
   { kind: 'check-models' };
 
-export type ServiceWorkerCommand = { kind: 'ensure-offscreen' | 'close-orphaned-authorization' }
+export type ServiceWorkerCommand = { kind: 'ensure-offscreen' }
   | { kind: 'open-authorization'; request: AuthorizationTabRequest }
-  | { kind: 'close-authorization'; attemptId: string };
+  | { kind: 'close-authorization' | 'close-orphaned-authorization'; attemptId: string };
 export type SettingsCommand = { kind: 'sign-in' | 'enable-usage' | 'switch-account' | 'cancel-sign-in' |
   'confirm-authorization-closed' | 'refresh-models' | 'sign-out' };
 export interface Snapshot { subscription: SubscriptionView }
