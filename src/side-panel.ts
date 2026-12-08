@@ -279,7 +279,8 @@ function submit(kind: 'steering' | 'follow-up' = 'steering') {
   const run = current.run;
   const message = { sessionId: current.id, id: crypto.randomUUID(), text: prompt.value };
   const command: PanelCommand | undefined = run?.status === 'running' ? { ...message, kind: 'queue', runId: run.id, queue: kind } :
-    run?.status !== 'stopping' && model ? { ...message, kind: 'run', windowId, model: { provider: model.provider, id: model.id } } : undefined;
+    run?.status !== 'stopping' && model && snapshot ? { ...message, kind: 'run', windowId,
+      model: { provider: model.provider, id: model.id }, providerRevision: snapshot.providerRevision } : undefined;
   if (!command) return;
   state.drafts[current.id] = message.text;
   state.submission = { sessionId: message.sessionId, id: message.id, spans: [[0, message.text.length]] };
@@ -315,7 +316,8 @@ models.addEventListener('keydown', event => {
 models.onchange = () => {
   const current = session();
   const model = choices().find(option => modelKey(option) === models.value);
-  if (current && model) send({ kind: 'select-model', sessionId: current.id, model: { provider: model.provider, id: model.id } });
+  if (current && model && snapshot) send({ kind: 'select-model', sessionId: current.id,
+    model: { provider: model.provider, id: model.id }, providerRevision: snapshot.providerRevision });
   controls();
 };
 prompt.addEventListener('beforeinput', () => { editSelection = [prompt.selectionStart, prompt.selectionEnd]; });

@@ -228,7 +228,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
     });
   }
 
-  async function command(input: PanelCommand, panel: SessionPanel) {
+  async function command(input: PanelCommand, panel: SessionPanel, isModelChoiceCurrent = () => true) {
     const id = input.sessionId;
     const submissionId = input.kind === 'run' || input.kind === 'queue' ? input.id : undefined;
     const rejected = () => panel.send({ kind: 'problem', reason: 'command-rejected', submissionId });
@@ -273,7 +273,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
             if (!active || active.id !== input.runId || active.controller.signal.aborted) return rejected();
             await save({ ...current, queue: [...current.queue, { id: input.id, text: input.text, kind: input.queue, state: 'waiting' }] });
           } else {
-            if (active) return rejected();
+            if (active || !isModelChoiceCurrent()) return rejected();
             const model = await resolveModel(input.model);
             if (!model || !panel.connected()) return rejected();
             const runId = crypto.randomUUID();
@@ -288,7 +288,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
           }
           panel.send({ kind: 'accepted', id: input.id });
         } else if (input.kind === 'select-model') {
-          if (active) return rejected();
+          if (active || !isModelChoiceCurrent()) return rejected();
           await save({ ...current, model: input.model });
         }
         changed();

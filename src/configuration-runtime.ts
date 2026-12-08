@@ -3,6 +3,7 @@ import { emptyConfiguration, updateConfiguration, type Configuration, type Confi
 
 const storeName = 'settings';
 const storageKey = 'configuration';
+type SavedConfiguration = Configuration & { pendingRename?: ProviderRename };
 
 function configurationStore() {
   const database = new Promise<IDBDatabase>((resolve, reject) => {
@@ -13,7 +14,7 @@ function configurationStore() {
     request.onblocked = () => reject(new Error('Configuration storage is unavailable'));
   });
   return {
-    async read(): Promise<Configuration | undefined> {
+    async read(): Promise<SavedConfiguration | undefined> {
       const db = await database;
       return new Promise((resolve, reject) => {
         const request = db.transaction(storeName).objectStore(storeName).get(storageKey);
@@ -21,7 +22,7 @@ function configurationStore() {
         request.onerror = () => reject(request.error);
       });
     },
-    async save(configuration: Configuration): Promise<void> {
+    async save(configuration: SavedConfiguration): Promise<void> {
       const db = await database;
       return new Promise((resolve, reject) => {
         const tx = db.transaction(storeName, 'readwrite');
@@ -37,16 +38,36 @@ export type ConfigurationMessage = { kind: 'configuration'; configuration: Confi
   | { kind: 'configuration-result'; result: ConfigurationResult }
   | { kind: 'configuration-unavailable' };
 
-export function configurationRuntime(changed: (rename?: ProviderRename) => void | Promise<void>) {
-  // Offscreen has IndexedDB and runtime messaging; extension storage is available to the service worker and UI.
+export function configurationRuntime(renameProvider: (rename: ProviderRename) => Promise<void>, changed: () => void) {
   const store = configurationStore();
   let configuration = emptyConfiguration();
   let available = false;
-  const ready = store.read().then(saved => {
-    configuration = saved ?? configuration;
+  let pendingRename: ProviderRename | undefined;
+  let providerRevision = 0;
+
+  async function finishRename() {
+    if (!pendingRename) return;
+    try {
+      await renameProvider(pendingRename);
+      await store.save(configuration);
+      pendingRename = undefined;
+    } finally { changed(); }
+  }
+
+  const ready = store.read().then(async saved => {
+    if (saved) {
+      const { pendingRename: rename, ...fields } = saved;
+      configuration = fields;
+      pendingRename = rename;
+    }
     available = true;
+    await finishRename();
   }).catch(() => {});
   let pending = ready;
+
+  function ordered(operation: () => Promise<void>, unavailable: () => void) {
+    pending = pending.then(operation).catch(unavailable);
+  }
 
   function connect(port: chrome.runtime.Port) {
     if (port.name !== configurationPort || port.sender?.id !== chrome.runtime.id ||
@@ -54,21 +75,33 @@ export function configurationRuntime(changed: (rename?: ProviderRename) => void 
     function send(message: ConfigurationMessage) {
       try { port.postMessage(message); } catch { /* The settings page closed. */ }
     }
-    void pending.then(() => send(available ? { kind: 'configuration', configuration } : { kind: 'configuration-unavailable' }));
+    const unavailable = () => send({ kind: 'configuration-unavailable' });
+    ordered(async () => {
+      if (!available) return unavailable();
+      await finishRename();
+      send({ kind: 'configuration', configuration });
+    }, unavailable);
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; });
     port.onMessage.addListener((change: ConfigurationChange) => {
-      pending = pending.then(async () => {
-        if (!available) return send({ kind: 'configuration-unavailable' });
+      ordered(async () => {
+        if (!available) return unavailable();
+        await finishRename();
         const result = updateConfiguration(configuration, change);
         if (result.configuration) {
-          await store.save(result.configuration);
+          // Commit the redo record with the new configuration before rewriting any Sessions.
+          const { rename } = result;
+          await store.save(rename ? { ...result.configuration, pendingRename: rename } : result.configuration);
           configuration = result.configuration;
-          await changed(result.rename);
+          if (rename) providerRevision++;
+          pendingRename = rename;
+          if (rename) await finishRename();
+          else changed();
         }
         send({ kind: 'configuration-result', result });
-      }).catch(() => send({ kind: 'configuration-unavailable' }));
+      }, unavailable);
     });
     return true;
   }
-  return { ready, current: () => configuration, connect };
+  return { ready, current: () => configuration, connect, providerRevision: () => providerRevision,
+    isCurrentProvider: (provider: string, revision: number) => provider !== pendingRename?.from && revision === providerRevision };
 }

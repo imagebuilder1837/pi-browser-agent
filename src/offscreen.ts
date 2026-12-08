@@ -21,7 +21,7 @@ const subscription = createSubscription({
 }, publish);
 const subscriptionReady = serviceWorker({ kind: 'close-orphaned-authorization' }).catch(() => undefined)
   .then(result => subscription.restore(result?.orphanClosed));
-const configuration = configurationRuntime(rename => rename ? sessions.renameProvider(rename) : publishPanels());
+const configuration = configurationRuntime(rename => sessions.renameProvider(rename), publishPanels);
 const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
   resolveModel(ref) {
     const configured = configuration.current();
@@ -54,7 +54,8 @@ function panelSnapshot(): PanelMessage {
     const { model: { name, contextWindow, maxTokens }, estimated } = resolve(option);
     return { id: option.id, name, contextWindow, maxTokens, estimated, provider: subscriptionProviderId, providerName: 'ChatGPT' };
   }), ...configuredModelOptions(configured)];
-  return { kind: 'snapshot', subscription: view, sessions: sessions.views(), modelOptions, ...configured.settings };
+  return { kind: 'snapshot', subscription: view, sessions: sessions.views(), modelOptions,
+    providerRevision: configuration.providerRevision(), ...configured.settings };
 }
 
 function publishPanels() {
@@ -111,7 +112,9 @@ chrome.runtime.onConnect.addListener(port => {
       panels.add(port);
       port.onMessage.addListener((command: PanelCommand) => {
         if (command.kind === 'check-models') void subscription.refreshModels();
-        else void sessions.command(command, panel);
+        else void sessions.command(command, panel, () =>
+          command.kind !== 'run' && command.kind !== 'select-model' || command.model.provider === subscriptionProviderId ||
+          configuration.isCurrentProvider(command.model.provider, command.providerRevision));
       });
       void subscription.refreshModels();
     }, () => post(port, { kind: 'problem', reason: 'session-storage-failed' }));

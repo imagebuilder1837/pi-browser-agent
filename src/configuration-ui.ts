@@ -230,7 +230,8 @@ function renderProvider() {
   const key = node('input');
   key.type = 'password';
   key.autocomplete = 'off';
-  fields.set('provider.apiKey', editorField(editor, copy.apiKey, key, saved?.apiKey ?? ''));
+  const savedKey = saved?.apiKey ?? '';
+  fields.set('provider.apiKey', editorField(editor, copy.apiKey, key, savedKey));
   const models = modelEditor(editor, () => options.value as ProviderApi, saved?.models ?? [], outputs.provider);
   options.onchange = models.updateCompat;
   actions(editor, button(copy.save), ...(saved ? [button(copy.removeProvider, () => {
@@ -240,8 +241,8 @@ function renderProvider() {
   providerForm.onsubmit = event => {
     event.preventDefault();
     const editorFields = new Map(fields);
-    const provider = { name: name.control.value, baseUrl: address.control.value, api: options.value, apiKey: key.value,
-      models: models.values(editorFields, 'provider.models') };
+    const provider = { name: name.control.value, baseUrl: address.control.value, api: options.value,
+      ...(key.value !== savedKey && { apiKey: key.value }), models: models.values(editorFields, 'provider.models') };
     send({ kind: 'save-provider', id: id.control.value.trim(), previousId: adding ? undefined : selectedProvider, provider },
       outputs.provider, editorFields);
   };
