@@ -20,7 +20,8 @@ worker.onmessage = async ({ data }: MessageEvent<CodemodeRequest>) => {
   let imageChars = 0;
   try {
     const wasm = await WebAssembly.compileStreaming(fetch(new URL('./quickjs.wasm', worker.location.href)));
-    sandbox = new InlineCodemodeSandbox({ wasm, timeoutMs: 12000, interruptBudget: 20000, memoryLimitBytes: 32 * 1024 * 1024,
+    // The host watchdog owns wall time, including Worker startup and browser tools.
+    sandbox = new InlineCodemodeSandbox({ wasm, timeoutMs: Infinity, interruptBudget: 20000, memoryLimitBytes: 32 * 1024 * 1024,
       tools: (Object.keys(browserToolDescriptions) as BrowserToolName[]).map(name => ({
         name, description: browserToolDescriptions[name], execute: (args, { signal }) => new Promise(resolve => {
           const id = ++nextId;

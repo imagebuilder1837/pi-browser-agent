@@ -18,6 +18,7 @@ type WorkerPort = {
   terminate(): void;
 };
 
+const codemodeTimeoutMs = 300_000;
 const startWorker = () => new Worker(new URL('./codemode-worker.js', import.meta.url), { type: 'module' });
 
 export function executeCode(code: string, signal: AbortSignal, invoke: InvokeBrowserTool,
@@ -28,7 +29,9 @@ export function executeCode(code: string, signal: AbortSignal, invoke: InvokeBro
     let worker: WorkerPort;
     try { worker = spawn(); } catch { return resolve(fail('Unable to start Code Mode.')); }
     const tools = new AbortController();
-    const timer = setTimeout(() => finish(fail('Code Mode timed out.')), 15000);
+    const timer = setTimeout(() => finish(fail(
+      `Code Mode timed out after ${codemodeTimeoutMs} ms. Any pending browser action may already have taken effect.`,
+    )), codemodeTimeoutMs);
     const stop = () => finish(fail('Code Mode stopped.'));
     function finish(result: CodemodeOutcome) {
       if (tools.signal.aborted) return;
