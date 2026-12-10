@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { subscriptionModelResolver } from '../src/subscription-run-model.ts';
+import { subscriptionModelResolver } from '../src/subscription/run-model.ts';
 
 test('subscription estimates use an available model and keep the selected model identity', () => {
   const known = { id: 'known', name: 'Known' };

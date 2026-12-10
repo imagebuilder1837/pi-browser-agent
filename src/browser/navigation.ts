@@ -1,11 +1,12 @@
 import type { Protocol } from 'devtools-protocol';
-import { BrowserAction, ToolFailure, untilAbort } from './browser-cdp.ts';
-import { DocumentSession, isWebUrl, mainDocument, mainFrame } from './browser-elements.ts';
-import { callbackPath } from './openai-addresses.ts';
+import { BrowserAction, ToolFailure, untilAbort } from './cdp.ts';
+import { DocumentSession, isWebUrl, mainDocument, mainFrame } from './elements.ts';
+import type { DialogAction, navigationTypes } from './tool-contract.ts';
+import { callbackPath } from '../subscription/openai-addresses.ts';
 
 export type Navigation = {
-  type: 'url' | 'back' | 'forward' | 'reload'; url?: string; ignoreCache?: boolean;
-  initScript?: string; handleBeforeUnload?: 'accept' | 'dismiss';
+  type: typeof navigationTypes[number]; url?: string; ignoreCache?: boolean;
+  initScript?: string; handleBeforeUnload?: DialogAction;
 };
 
 export async function navigate(action: BrowserAction, input: Navigation, update: (url: string) => Promise<chrome.tabs.Tab | undefined>) {

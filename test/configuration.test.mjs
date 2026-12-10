@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { emptyConfiguration, exportConfiguration, updateConfiguration } from '../src/configuration.ts';
+import { emptyConfiguration, exportConfiguration, updateConfiguration } from '../src/providers/configuration.ts';
 
 const importProviders = (configuration, providers) => updateConfiguration(configuration, {
   kind: 'import', json: JSON.stringify({ schemaVersion: 1, providers }),

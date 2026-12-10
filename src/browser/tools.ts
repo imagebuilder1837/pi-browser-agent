@@ -1,11 +1,12 @@
-import { BrowserAction, cdpPages, PendingDialog, ToolFailure, untilAbort, type Debugger } from './browser-cdp.ts';
-import { browserToolDescriptions, browserToolError, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
-import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './browser-elements.ts';
-import { clickAt, dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './browser-input.ts';
-import { takeScreenshot } from './browser-screenshot.ts';
-import { navigate, type Navigation } from './browser-navigation.ts';
-import { isAuthorizationCallback } from './openai-addresses.ts';
-import type { RunOrigin } from './sessions.ts';
+import { BrowserAction, cdpPages, PendingDialog, ToolFailure, untilAbort, type Debugger } from './cdp.ts';
+import { browserToolError, dialogActions, isBrowserTool, navigationTypes, timeoutRange,
+  type BrowserToolName, type DialogAction, type InvokeBrowserTool } from './tool-contract.ts';
+import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './elements.ts';
+import { clickAt, dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './input.ts';
+import { takeScreenshot } from './screenshot.ts';
+import { navigate, type Navigation } from './navigation.ts';
+import { isAuthorizationCallback } from '../subscription/openai-addresses.ts';
+import type { RunOrigin } from '../session/sessions.ts';
 
 export type Browser = {
   tabs: Pick<typeof chrome.tabs, 'create' | 'get' | 'query' | 'remove' | 'update' | 'onRemoved'>;
@@ -20,12 +21,12 @@ type Input = {
   function?: string; args?: unknown[]; dialogAction?: string; text?: string | string[]; visible?: boolean;
   uid?: string; dblClick?: boolean; value?: string; elements?: Field[]; key?: string;
   fullPage?: boolean; x?: number; y?: number;
-  dialogId?: string; action?: 'accept' | 'dismiss'; promptText?: string;
+  dialogId?: string; action?: DialogAction; promptText?: string;
 };
 const ok = <T extends object>(data: T) => ({ status: 'ok', ...data } as const);
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const optional = (value: unknown, type: 'string' | 'boolean') => value === undefined || typeof value === type;
-const answer = (value: unknown) => value === 'accept' || value === 'dismiss';
+const answer = (value: unknown) => dialogActions.some(action => action === value);
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const field = (value: unknown): value is Field => Boolean(value && typeof value === 'object' && 'uid' in value && nonempty(value.uid) &&
   'value' in value && typeof value.value === 'string');
@@ -45,7 +46,7 @@ function validate(name: BrowserToolName, args: unknown): Input {
   const input = args as Input;
   if (name !== 'new_page' && !nonempty(input.pageId)) throw invalid('Provide a pageId from list_pages or new_page.');
   if (input.timeout !== undefined && (!['new_page', 'navigate_page', 'evaluate_script', 'wait_for'].includes(name) ||
-      !integer(input.timeout) || input.timeout < 1 || input.timeout > 2 ** 31 - 1)) {
+      !integer(input.timeout) || input.timeout < timeoutRange.minimum || input.timeout > timeoutRange.maximum)) {
     throw invalid('Use a positive integer timeout in milliseconds on a tool that supports it.');
   }
   switch (name) {
@@ -55,7 +56,7 @@ function validate(name: BrowserToolName, args: unknown): Input {
       break;
     case 'navigate_page': {
       const type = input.type === undefined && input.url !== undefined ? 'url' : input.type;
-      if (!type || !['url', 'back', 'forward', 'reload'].includes(type)) throw invalid('Specify url, back, forward, or reload.');
+      if (!type || !navigationTypes.includes(type)) throw invalid('Specify url, back, forward, or reload.');
       if (type === 'url') absoluteUrl(input.url);
       else if (input.url !== undefined) throw invalid('Use url with URL navigation.');
       if (input.ignoreCache !== undefined && (type !== 'reload' || typeof input.ignoreCache !== 'boolean')) throw invalid('Use ignoreCache with reload.');
@@ -136,7 +137,7 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
       } };
     };
     try {
-      if (!Object.hasOwn(browserToolDescriptions, name)) throw new ToolFailure('UNKNOWN_TOOL', 'Unknown browser tool.');
+      if (!isBrowserTool(name)) throw new ToolFailure('UNKNOWN_TOOL', 'Unknown browser tool.');
       const input = validate(name, args);
       const timeout = input.timeout ?? (name === 'new_page' || name === 'navigate_page' ? 10_000 : 5_000);
       const current = action = new BrowserAction(AbortSignal.any([signal, AbortSignal.timeout(timeout)]));

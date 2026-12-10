@@ -1,11 +1,11 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import { mergeModelParameters, type ModelParameters } from './configuration.ts';
-import { subscriptionApi, subscriptionProviderId, type ModelOption } from './model-options.ts';
-import { defaultModelParameters, modelRequest } from './model-request.ts';
+import { mergeModelParameters, type ModelParameters } from '../providers/configuration.ts';
+import { subscriptionApi, subscriptionProviderId, type ModelOption } from '../providers/model-options.ts';
+import { defaultModelParameters, modelRequest } from '../providers/model-request.ts';
 import { subscriptionResource } from './openai-addresses.ts';
-import type { RunModel } from './run.ts';
+import type { RunModel } from '../session/run.ts';
 import { SubscriptionAccessError, subscriptionSignedOut, type SubscriptionAccessErrorCode, type SubscriptionRunAccess } from './subscription.ts';
 
 const subscriptionModels = createModels();

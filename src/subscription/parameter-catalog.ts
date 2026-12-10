@@ -2,7 +2,7 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 import { getBuiltinModelDataGeneratedAt } from '@earendil-works/pi-ai/providers/all';
 import { PI_AI_VERSION } from '@earendil-works/pi-ai/utils/version';
 import type { credentialStore, ParameterModelCatalog } from './credential-store.ts';
-import { catalogIsFresh, subscriptionProviderId } from './model-options.ts';
+import { catalogIsFresh, subscriptionProviderId } from '../providers/model-options.ts';
 
 const generatedAt = getBuiltinModelDataGeneratedAt();
 const endpoint = new URL(`https://pi.dev/api/models/providers/${subscriptionProviderId}`);

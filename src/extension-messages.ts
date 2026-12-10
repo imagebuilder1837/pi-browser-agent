@@ -1,11 +1,13 @@
-import type { AuthorizationTabRequest } from './authorization-tab.ts';
-import type { ModelChoice } from './model-options.ts';
-import type { PanelCommand as SessionPanelCommand, PanelReply, SessionView } from './sessions.ts';
-import type { SubscriptionView } from './subscription.ts';
+import type { AuthorizationTabRequest } from './subscription/authorization-tab.ts';
+import type { Configuration, ConfigurationResult } from './providers/configuration.ts';
+import type { ModelChoice } from './providers/model-options.ts';
+import type { PanelCommand as SessionPanelCommand, PanelReply, SessionView } from './session/sessions.ts';
+import type { SubscriptionView } from './subscription/subscription.ts';
 
-type ModelCommand = Extract<SessionPanelCommand, { kind: 'run' | 'select-model' }>;
-export type PanelCommand = Exclude<SessionPanelCommand, ModelCommand> | (ModelCommand & { providerRevision: number }) |
-  { kind: 'check-models' };
+export type PanelCommand = SessionPanelCommand | { kind: 'check-models' };
+export type ConfigurationMessage = { kind: 'configuration'; configuration: Configuration }
+  | { kind: 'configuration-result'; result: ConfigurationResult }
+  | { kind: 'configuration-unavailable' };
 
 export type ServiceWorkerCommand = { kind: 'ensure-offscreen' }
   | { kind: 'open-authorization'; request: AuthorizationTabRequest }
@@ -16,6 +18,7 @@ export interface Snapshot { subscription: SubscriptionView }
 export type PanelMessage = ({ kind: 'snapshot'; sessions: SessionView[]; modelOptions: ModelChoice[];
   swapSteeringAndFollowUp: boolean; providerRevision: number } & Snapshot) | PanelReply;
 export const browserToolPort = 'browser-tool';
+export const configurationPort = 'configuration';
 export const settingsPort = 'settings';
 export const panelPort = 'side-panel';
 

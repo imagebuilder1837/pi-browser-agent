@@ -1,15 +1,15 @@
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
 import type { Message, UserMessage } from '@earendil-works/pi-ai';
-import type { CodemodeOutcome, CodemodeStore } from './codemode.ts';
+import type { CodemodeOutcome, CodemodeStore } from '../codemode/execute.ts';
 import { runPrompt, type QueueKind, type RunModel } from './run.ts';
-import type { ProviderRename } from './configuration.ts';
-import type { ModelRef } from './model-options.ts';
+import type { ProviderRename } from '../providers/configuration.ts';
+import type { ModelRef } from '../providers/model-options.ts';
 import type { QueuedMessage, SessionRecord, SessionStore, ToolRecord } from './session-store.ts';
 
 export type PanelCommand = { sessionId: string } & (
   { kind: 'create-session' }
-  | { kind: 'select-model'; model: ModelRef }
-  | { kind: 'run'; model: ModelRef; windowId: number; id: string; text: string }
+  | { kind: 'select-model'; model: ModelRef; providerRevision: number }
+  | { kind: 'run'; model: ModelRef; providerRevision: number; windowId: number; id: string; text: string }
   | { kind: 'queue'; runId: string; queue: QueueKind; id: string; text: string }
   | { kind: 'stop'; runId: string }
   | { kind: 'recall'; runId: string }
@@ -21,8 +21,9 @@ export type PanelReply = { kind: 'accepted'; id: string }
   | { kind: 'problem'; reason: 'command-rejected' | 'session-storage-failed'; submissionId?: string };
 export interface SessionPanel { send(reply: PanelReply): void; connected(): boolean }
 export interface RunOrigin { sessionId: string; windowId: number }
-interface SessionOptions {
+export interface SessionOptions {
   store: SessionStore;
+  isModelChoiceCurrent(command: Extract<PanelCommand, { kind: 'run' | 'select-model' }>): boolean;
   resolveModel(ref: ModelRef): RunModel | undefined | Promise<RunModel | undefined>;
   executeCode(origin: RunOrigin, code: string, signal: AbortSignal, store: CodemodeStore): Promise<CodemodeOutcome>;
   changed(): void;
@@ -62,7 +63,7 @@ function settleTool(tool: ToolRecord, result: Pick<CodemodeOutcome, 'text' | 'ok
   Object.assign(tool, { status: result.ok ? 'succeeded' : 'error', text: result.text, ...(result.images && { images: result.images }) });
 }
 
-export function createSessions({ store, resolveModel, executeCode, changed }: SessionOptions) {
+export function createSessions({ store, isModelChoiceCurrent, resolveModel, executeCode, changed }: SessionOptions) {
   const rows = new Map<string, SessionRecord>();
   const activeRuns = new Map<string, ActiveRun>();
   const turns = new Map<string, Promise<void>>();
@@ -229,7 +230,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
     });
   }
 
-  async function command(input: PanelCommand, panel: SessionPanel, isModelChoiceCurrent = () => true) {
+  async function command(input: PanelCommand, panel: SessionPanel) {
     const id = input.sessionId;
     const submissionId = input.kind === 'run' || input.kind === 'queue' ? input.id : undefined;
     const rejected = () => panel.send({ kind: 'problem', reason: 'command-rejected', submissionId });
@@ -274,7 +275,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
             if (!active || active.id !== input.runId || active.controller.signal.aborted) return rejected();
             await save({ ...current, queue: [...current.queue, { id: input.id, text: input.text, kind: input.queue, state: 'waiting' }] });
           } else {
-            if (active || !isModelChoiceCurrent()) return rejected();
+            if (active || !isModelChoiceCurrent(input)) return rejected();
             const model = await resolveModel(input.model);
             if (!model || !panel.connected()) return rejected();
             const runId = crypto.randomUUID();
@@ -289,7 +290,7 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
           }
           panel.send({ kind: 'accepted', id: input.id });
         } else if (input.kind === 'select-model') {
-          if (active || !isModelChoiceCurrent()) return rejected();
+          if (active || !isModelChoiceCurrent(input)) return rejected();
           await save({ ...current, model: input.model });
         }
         changed();
@@ -313,14 +314,19 @@ export function createSessions({ store, resolveModel, executeCode, changed }: Se
 
   async function renameProvider({ from, to }: ProviderRename) {
     await ready;
-    await Promise.all([...rows.keys()].map(id => inSession(id, async () => {
-      const session = rows.get(id)!;
-      if (session.model?.provider === from) {
-        // Configuration can clear its rename record as soon as every rewritten Session is durable.
-        await save({ ...session, model: { ...session.model, provider: to } }, 'strict');
-      }
-    })));
-    changed();
+    let failed = false;
+    for (const id of [...rows.keys()]) {
+      try {
+        await inSession(id, async () => {
+          const session = rows.get(id)!;
+          if (session.model?.provider === from) {
+            // Configuration can clear its rename record as soon as every rewritten Session is durable.
+            await save({ ...session, model: { ...session.model, provider: to } }, 'strict');
+          }
+        });
+      } catch { failed = true; }
+    }
+    if (failed) throw new Error('Unable to rewrite Session providers');
   }
 
   return { ready, views, command, disconnect, renameProvider };

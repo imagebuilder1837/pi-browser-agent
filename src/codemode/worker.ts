@@ -1,7 +1,8 @@
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { InlineCodemodeSandbox } from '@earendil-works/pi-codemode/portable';
-import { browserToolDescriptions, browserToolError, type BrowserToolName, type ScreenshotResult } from './browser-tool-contract.ts';
-import type { CodemodeRequest, CodemodeResponse } from './codemode.ts';
+import { browserToolError, type ScreenshotResult } from '../browser/tool-contract.ts';
+import { browserBindings } from './browser-bindings.ts';
+import type { CodemodeRequest, CodemodeResponse } from './execute.ts';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 const send = (message: CodemodeResponse) => worker.postMessage(message);
@@ -22,22 +23,20 @@ worker.onmessage = async ({ data }: MessageEvent<CodemodeRequest>) => {
     const wasm = await WebAssembly.compileStreaming(fetch(new URL('./quickjs.wasm', worker.location.href)));
     // The host watchdog owns wall time, including Worker startup and browser tools.
     sandbox = new InlineCodemodeSandbox({ wasm, timeoutMs: Infinity, interruptBudget: 20000, memoryLimitBytes: 32 * 1024 * 1024,
-      tools: (Object.keys(browserToolDescriptions) as BrowserToolName[]).map(name => ({
-        name, description: browserToolDescriptions[name], execute: (args, { signal }) => new Promise(resolve => {
-          const id = ++nextId;
-          pending.set(id, result => {
-            if (signal.aborted) return resolve(undefined);
-            if (name !== 'take_screenshot' || (result as ScreenshotResult)?.status !== 'ok') return resolve(result);
-            // The script gets the receipt; Pi gets the PNG separately, outside QuickJS's JSON output.
-            const { image, ...receipt } = result as ScreenshotResult;
-            if (imageChars + image.data.length > 8 * 1024 * 1024) {
-              return resolve(browserToolError('SCREENSHOT_OUTPUT_LIMIT', 'Code Mode image output is full. Take fewer screenshots per call.', 'confirmed'));
-            }
-            imageChars += image.data.length;
-            resolve({ ...receipt, imageIndex: images.push(image) });
-          });
-          send({ type: 'tool', id, name, args });
-        }),
+      ...browserBindings((name, args, signal) => new Promise(resolve => {
+        const id = ++nextId;
+        pending.set(id, result => {
+          if (signal.aborted) return resolve(undefined);
+          if (name !== 'take_screenshot' || (result as ScreenshotResult)?.status !== 'ok') return resolve(result);
+          // The script gets the receipt; Pi gets the PNG separately, outside QuickJS's JSON output.
+          const { image, ...receipt } = result as ScreenshotResult;
+          if (imageChars + image.data.length > 8 * 1024 * 1024) {
+            return resolve(browserToolError('SCREENSHOT_OUTPUT_LIMIT', 'Code Mode image output is full. Take fewer screenshots per call.', 'confirmed'));
+          }
+          imageChars += image.data.length;
+          resolve({ ...receipt, imageIndex: images.push(image) });
+        });
+        send({ type: 'tool', id, name, args });
       })),
     });
     const result = await sandbox.execute(data.code, { store: data.store });

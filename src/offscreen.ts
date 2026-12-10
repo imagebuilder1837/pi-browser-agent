@@ -1,17 +1,16 @@
-import type { AuthorizationEvent } from './authorization-tab.ts';
-import { browserToolInvoker } from './browser-tool-client.ts';
-import { browserToolError, type BrowserToolName } from './browser-tool-contract.ts';
-import { executeCode } from './codemode.ts';
-import { configurationRuntime } from './configuration-runtime.ts';
-import { subscriptionOverrides } from './configuration.ts';
-import { configuredModelOptions, customProviderRequest } from './custom-provider.ts';
-import { panelPort, serviceWorker, settingsPort,
+import type { AuthorizationEvent } from './subscription/authorization-tab.ts';
+import { browserToolInvoker } from './browser/tool-client.ts';
+import { browserToolError, type BrowserToolName } from './browser/tool-contract.ts';
+import { executeCode } from './codemode/execute.ts';
+import { configurationStore } from './providers/configuration-store.ts';
+import type { ConfigurationChange } from './providers/configuration.ts';
+import { configurationPort, panelPort, serviceWorker, settingsPort, type ConfigurationMessage,
   type PanelCommand, type PanelMessage, type SettingsCommand, type Snapshot } from './extension-messages.ts';
-import { subscriptionProviderId } from './model-options.ts';
-import { sessionStore } from './session-store.ts';
-import { createSessions, type RunOrigin, type SessionPanel } from './sessions.ts';
-import { subscriptionModelResolver, subscriptionRunModel } from './subscription-run-model.ts';
-import { createSubscription, type SubscriptionView } from './subscription.ts';
+import { createModelPool } from './providers/model-pool.ts';
+import { createProviderSessions } from './session/provider-sessions.ts';
+import { sessionStore } from './session/session-store.ts';
+import type { RunOrigin, SessionPanel } from './session/sessions.ts';
+import { createSubscription } from './subscription/subscription.ts';
 
 const panels = new Set<chrome.runtime.Port>();
 const settings = new Set<chrome.runtime.Port>();
@@ -21,41 +20,22 @@ const subscription = createSubscription({
   closeOrphan: async attemptId => (await serviceWorker({ kind: 'close-orphaned-authorization', attemptId })).orphanClosed === true,
 }, publish);
 const subscriptionReady = subscription.restore();
-const configuration = configurationRuntime(rename => sessions.renameProvider(rename), publishPanels);
-const sessions = createSessions({ store: sessionStore(), changed: publishPanels,
-  resolveModel(ref) {
-    const configured = configuration.current();
-    if (ref.provider !== subscriptionProviderId) return customProviderRequest(configured, ref);
-    const view = subscription.view();
-    const option = view.models.find(model => model.id === ref.id);
-    return option && subscriptionRunModel(resolveSubscriptionModels(view, subscriptionOverrides(configured))(option).model,
-      subscription.runAccess());
-  },
+const sessions = createProviderSessions(configurationStore(), { store: sessionStore(), changed: publishPanels,
+  resolveModel: ref => modelPool.resolveRunModel(ref),
   executeCode: (origin, code, signal, store) => executeCode(code, signal,
     (name, args, toolSignal) => invokeBrowserTool(origin, name, args, toolSignal), { store }),
 });
-const panelReady = Promise.all([subscriptionReady, sessions.ready, configuration.ready]);
+const modelPool = createModelPool(sessions.currentConfiguration, subscription);
+const panelReady = Promise.all([subscriptionReady, sessions.ready]);
 void panelReady.catch(() => {});
 
-function post(port: chrome.runtime.Port, message: Snapshot | PanelMessage) {
+function post(port: chrome.runtime.Port, message: Snapshot | PanelMessage | ConfigurationMessage) {
   try { port.postMessage(message); } catch { /* The receiving page closed. */ }
 }
 
-function resolveSubscriptionModels(view: SubscriptionView, overrides: ReturnType<typeof subscriptionOverrides>) {
-  const resolve = subscriptionModelResolver(view.models, subscription.parameterModels());
-  return (option: SubscriptionView['models'][number]) => resolve(option, Object.hasOwn(overrides, option.id) ? overrides[option.id] : undefined);
-}
-
 function panelSnapshot(): PanelMessage {
-  const view = subscription.view();
-  const configured = configuration.current();
-  const resolve = resolveSubscriptionModels(view, subscriptionOverrides(configured));
-  const modelOptions = [...view.models.map(option => {
-    const { model: { name, contextWindow, maxTokens }, estimated } = resolve(option);
-    return { id: option.id, name, contextWindow, maxTokens, estimated, provider: subscriptionProviderId, providerName: 'ChatGPT' };
-  }), ...configuredModelOptions(configured)];
-  return { kind: 'snapshot', subscription: view, sessions: sessions.views(), modelOptions,
-    providerRevision: configuration.providerRevision(), ...configured.settings };
+  return { kind: 'snapshot', subscription: subscription.view(), sessions: sessions.views(), modelOptions: modelPool.choices(),
+    providerRevision: sessions.providerRevision(), ...sessions.currentConfiguration().settings };
 }
 
 function publishPanels() {
@@ -91,10 +71,19 @@ function settingsCommand(command: SettingsCommand) {
 }
 
 chrome.runtime.onConnect.addListener(port => {
-  if (configuration.connect(port)) return;
   if (port.sender?.id !== chrome.runtime.id) return;
+  const fromSettings = port.sender.url === chrome.runtime.getURL('settings.html');
+  if (port.name === configurationPort && fromSettings) {
+    const unavailable = () => post(port, { kind: 'configuration-unavailable' });
+    void sessions.readConfiguration().then(configuration => post(port, { kind: 'configuration', configuration }), unavailable);
+    port.onDisconnect.addListener(() => { void chrome.runtime.lastError; });
+    port.onMessage.addListener((change: ConfigurationChange) => {
+      void sessions.changeConfiguration(change).then(result => post(port, { kind: 'configuration-result', result }), unavailable);
+    });
+    return;
+  }
   const isPanel = port.name === panelPort && port.sender.url === chrome.runtime.getURL('side-panel.html');
-  const isSettings = port.name === settingsPort && port.sender.url === chrome.runtime.getURL('settings.html');
+  const isSettings = port.name === settingsPort && fromSettings;
   if (!isPanel && !isSettings) return;
   let disconnected = false;
   const panel: SessionPanel = { send: message => post(port, message), connected: () => !disconnected };
@@ -112,9 +101,7 @@ chrome.runtime.onConnect.addListener(port => {
       panels.add(port);
       port.onMessage.addListener((command: PanelCommand) => {
         if (command.kind === 'check-models') void subscription.refreshModels();
-        else void sessions.command(command, panel, () =>
-          command.kind !== 'run' && command.kind !== 'select-model' || command.model.provider === subscriptionProviderId ||
-          configuration.isCurrentProvider(command.model.provider, command.providerRevision));
+        else void sessions.command(command, panel);
       });
       void subscription.refreshModels();
     }, () => post(port, { kind: 'problem', reason: 'session-storage-failed' }));

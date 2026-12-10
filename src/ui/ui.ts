@@ -1,4 +1,4 @@
-import { serviceWorker, type Snapshot } from './extension-messages.ts';
+import { serviceWorker, type Snapshot } from '../extension-messages.ts';
 
 const en = {
   settings: 'Settings', chooseModel: 'Model',

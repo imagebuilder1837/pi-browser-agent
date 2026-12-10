@@ -1,7 +1,7 @@
 import type { Protocol } from 'devtools-protocol';
-import { BrowserAction, ToolFailure } from './browser-cdp.ts';
-import type { DocumentSession } from './browser-elements.ts';
-import { captureScreenshot } from './browser-screenshot.ts';
+import { BrowserAction, ToolFailure } from './cdp.ts';
+import type { DocumentSession } from './elements.ts';
+import { captureScreenshot } from './screenshot.ts';
 
 export async function viewport(action: BrowserAction) {
   return (await action.command<Protocol.Page.GetLayoutMetricsResponse>('Page.getLayoutMetrics')).cssVisualViewport;

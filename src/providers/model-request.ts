@@ -1,7 +1,7 @@
 import type { Model } from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import type { ProviderApi } from './configuration.ts';
-import type { ModelRequestError, RunModel } from './run.ts';
+import type { ModelRequestError, RunModel } from '../session/run.ts';
 
 export const defaultModelParameters = (): Pick<Model<ProviderApi>, 'reasoning' | 'input' | 'contextWindow' | 'maxTokens' | 'cost'> => ({
   reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 16384,

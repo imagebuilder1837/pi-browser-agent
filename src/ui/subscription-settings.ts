@@ -1,5 +1,5 @@
-import type { SettingsCommand } from './extension-messages.ts';
-import type { SubscriptionView } from './subscription.ts';
+import type { SettingsCommand } from '../extension-messages.ts';
+import type { SubscriptionView } from '../subscription/subscription.ts';
 import { subscriptionText as copy } from './subscription-text.ts';
 import { element, text } from './ui.ts';
 

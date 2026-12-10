@@ -1,6 +1,6 @@
 import type { AssistantMessage, ImageContent, UserMessage } from '@earendil-works/pi-ai';
-import type { CodemodeStore } from './codemode.ts';
-import type { ModelRef } from './model-options.ts';
+import type { CodemodeStore } from '../codemode/execute.ts';
+import type { ModelRef } from '../providers/model-options.ts';
 import type { ModelRequestError, QueueKind } from './run.ts';
 
 export interface RunView {

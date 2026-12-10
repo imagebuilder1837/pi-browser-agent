@@ -1,6 +1,6 @@
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { CodemodeResult } from '@earendil-works/pi-codemode/portable';
-import { browserToolError, type BrowserToolName, type InvokeBrowserTool } from './browser-tool-contract.ts';
+import { browserToolError, type BrowserToolName, type InvokeBrowserTool } from '../browser/tool-contract.ts';
 
 export type CodemodeStore = Record<string, unknown>;
 export type CodemodeOutcome = { text: string; images?: ImageContent[] } & (

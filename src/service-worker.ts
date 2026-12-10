@@ -1,8 +1,8 @@
-import { authorizationTabs } from './authorization-tab.ts';
-import { browserToolError, type BrowserToolName } from './browser-tool-contract.ts';
-import { createBrowserTools } from './browser-tools.ts';
+import { authorizationTabs } from './subscription/authorization-tab.ts';
+import { browserToolError, type BrowserToolName } from './browser/tool-contract.ts';
+import { createBrowserTools } from './browser/tools.ts';
 import { browserToolPort, type ServiceWorkerCommand } from './extension-messages.ts';
-import type { RunOrigin } from './sessions.ts';
+import type { RunOrigin } from './session/sessions.ts';
 
 const offscreenPath = 'offscreen.html';
 const offscreenUrl = chrome.runtime.getURL(offscreenPath);

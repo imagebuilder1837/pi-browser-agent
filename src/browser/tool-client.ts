@@ -1,6 +1,6 @@
-import { browserToolError, type InvokeBrowserTool } from './browser-tool-contract.ts';
-import { browserToolPort } from './extension-messages.ts';
-import type { RunOrigin } from './sessions.ts';
+import { browserToolError, type InvokeBrowserTool } from './tool-contract.ts';
+import { browserToolPort } from '../extension-messages.ts';
+import type { RunOrigin } from '../session/sessions.ts';
 
 export function browserToolInvoker(origin: RunOrigin): InvokeBrowserTool {
   return (name, args, signal) => new Promise(resolve => {

@@ -1,6 +1,6 @@
 import type { Protocol } from 'devtools-protocol';
-import { BrowserAction, ToolFailure } from './browser-cdp.ts';
-import { isAuthorizationCallback } from './openai-addresses.ts';
+import { BrowserAction, ToolFailure } from './cdp.ts';
+import { isAuthorizationCallback } from '../subscription/openai-addresses.ts';
 
 export function isWebUrl(url?: string) {
   if (!url) return false;

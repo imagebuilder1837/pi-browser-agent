@@ -2,10 +2,10 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import type { AuthorizationEvent, AuthorizationTabRequest } from './authorization-tab.ts';
 import { credentialStore, type AccountModelCatalog, type RevocationResult, type SubscriptionCredential,
   type SubscriptionRecord, type SubscriptionRegistration } from './credential-store.ts';
-import { catalogIsFresh, listedModels, type ModelOption } from './model-options.ts';
+import { catalogIsFresh, listedModels, type ModelOption } from '../providers/model-options.ts';
 import { authorizationIssuer, newCallbackAddress, subscriptionResource } from './openai-addresses.ts';
 import { parameterCatalog } from './parameter-catalog.ts';
-import { exchangeTokens, parseTokens, renewCredential, revokeCredential, subscriptionRequest } from './subscription-renewal.ts';
+import { exchangeTokens, parseTokens, renewCredential, revokeCredential, subscriptionRequest } from './renewal.ts';
 
 const dynamicClient = 'dynamic_agent_client';
 const planScope = 'chatgpt.tokens.use.direct';

@@ -1,8 +1,8 @@
 import { advancedModelFields, compatibilityFields, customProvider, defaultProviderApi, exportConfiguration, normalizedBaseUrl, providerApis,
   subscriptionOverrides, type Configuration, type ConfigurationChange, type ConfigurationIssue,
-  type ConfiguredModel, type ProviderApi } from './configuration.ts';
-import { configurationPort, type ConfigurationMessage } from './configuration-runtime.ts';
-import { subscriptionApi } from './model-options.ts';
+  type ConfiguredModel, type ProviderApi } from '../providers/configuration.ts';
+import { configurationPort, type ConfigurationMessage } from '../extension-messages.ts';
+import { subscriptionApi } from '../providers/model-options.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
 const en = {

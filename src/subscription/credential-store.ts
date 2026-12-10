@@ -1,5 +1,5 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
-import type { ModelOption } from './model-options.ts';
+import type { ModelOption } from '../providers/model-options.ts';
 
 export interface AccountModelCatalog { accountId: string; checkedAt: number; models: ModelOption[] }
 export interface ParameterModelCatalog { piVersion: string; checkedAt: number; lastModified: number; etag?: string; models: Model<Api>[] }

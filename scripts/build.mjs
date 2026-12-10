@@ -4,7 +4,13 @@ import { build } from 'esbuild';
 await rm('dist', { recursive: true, force: true });
 await cp('extension', 'dist', { recursive: true });
 await build({
-  entryPoints: ['service-worker', 'offscreen', 'settings', 'side-panel', 'codemode-worker'].map(entry => `src/${entry}.ts`),
+  entryPoints: {
+    'service-worker': 'src/service-worker.ts',
+    offscreen: 'src/offscreen.ts',
+    settings: 'src/ui/settings.ts',
+    'side-panel': 'src/ui/side-panel.ts',
+    'codemode-worker': 'src/codemode/worker.ts',
+  },
   bundle: true,
   platform: 'browser',
   format: 'esm',

@@ -1,7 +1,7 @@
 import type { Protocol } from 'devtools-protocol';
-import { ToolFailure, type BrowserAction } from './browser-cdp.ts';
-import type { DocumentSession } from './browser-elements.ts';
-import type { ScreenshotResult } from './browser-tool-contract.ts';
+import { ToolFailure, type BrowserAction } from './cdp.ts';
+import type { DocumentSession } from './elements.ts';
+import type { ScreenshotResult } from './tool-contract.ts';
 
 const maxSide = 2048;
 const maxBase64 = 4 * Math.floor(2 * 1024 * 1024 / 3);
