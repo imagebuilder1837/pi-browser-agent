@@ -16,7 +16,7 @@ Read and maintain relevant documentation as its knowledge is used or changed. Cr
 - `docs/user/`: extended user documentation beyond `README.md`.
 - `docs/product.md`: product positioning, mental model, design principles, and explicit non-goals.
 - `docs/architecture.md`: overall architecture, module responsibilities, code entry points, and key runtime flows.
-- `docs/development.md`: environment setup, build, debug, and verification guide (omit pinned dependency versions).
+- `docs/development.md`: environment setup, build, and debug guide (omit pinned dependency versions).
 - `docs/external/`: reusable investigated facts about external systems.
 
 ## Work Records
