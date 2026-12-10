@@ -1,6 +1,6 @@
-import type { AssistantMessage, ImageContent, UserMessage } from '@earendil-works/pi-ai';
+import type { Message } from '@earendil-works/pi-ai';
 import type { CodemodeStore } from '../codemode/execute.ts';
-import type { ModelRef } from '../providers/model-options.ts';
+import type { ModelRef } from '../providers/contracts.ts';
 import type { ModelRequestError, QueueKind } from './run.ts';
 
 export interface RunView {
@@ -8,11 +8,7 @@ export interface RunView {
   status: 'running' | 'stopping' | 'completed' | 'stopped' | 'interrupted' | 'failed';
   requestError?: ModelRequestError;
 }
-export type ToolRecord = { id: string; name: string } & (
-  { status: 'intent' | 'started' } | { status: 'succeeded' | 'error'; text: string; images?: ImageContent[] }
-);
-export type HistoryEntry = { role: 'user'; id: string; message: UserMessage }
-  | { role: 'assistant'; runId: string; message: AssistantMessage; tools: ToolRecord[] };
+export type PendingTool = { id: string; name: string; status: 'intent' | 'started' };
 export interface QueuedMessage {
   id: string;
   text: string;
@@ -23,19 +19,23 @@ export interface QueuedMessage {
 export interface SessionRecord {
   id: string;
   model?: ModelRef;
-  run?: RunView;
-  history: HistoryEntry[];
+  messages: Message[];
+  execution: {
+    run?: RunView;
+    pendingTools: PendingTool[];
+    userIds: Record<number, string>;
+  };
   queue: QueuedMessage[];
   store: CodemodeStore;
 }
 export interface SessionStore {
   load(): Promise<SessionRecord[]>;
-  save(session: SessionRecord, durability?: IDBTransactionDurability): Promise<void>;
+  save(session: SessionRecord): Promise<void>;
 }
 
 export function sessionStore(): SessionStore {
   const database = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('pi-browser-agent-sessions', 1);
+    const request = indexedDB.open('pi-browser-agent-session-records', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('sessions', { keyPath: 'id' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -50,10 +50,10 @@ export function sessionStore(): SessionStore {
         request.onerror = () => reject(request.error);
       });
     },
-    async save(session, durability) {
+    async save(session) {
       const db = await database;
       return new Promise((resolve, reject) => {
-        const tx = db.transaction('sessions', 'readwrite', { durability });
+        const tx = db.transaction('sessions', 'readwrite');
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
         // A whole Session is one transaction: a tool result and its store are visible together.

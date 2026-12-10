@@ -1,15 +1,14 @@
 import type { AgentEvent } from '@earendil-works/pi-agent-core';
-import type { Message, UserMessage } from '@earendil-works/pi-ai';
+import type { Message, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai';
 import type { CodemodeOutcome, CodemodeStore } from '../codemode/execute.ts';
 import { runPrompt, type QueueKind, type RunModel } from './run.ts';
-import type { ProviderRename } from '../providers/configuration.ts';
-import type { ModelRef } from '../providers/model-options.ts';
-import type { QueuedMessage, SessionRecord, SessionStore, ToolRecord } from './session-store.ts';
+import type { ModelRef } from '../providers/contracts.ts';
+import type { PendingTool, QueuedMessage, RunView, SessionRecord, SessionStore } from './session-store.ts';
 
 export type PanelCommand = { sessionId: string } & (
   { kind: 'create-session' }
-  | { kind: 'select-model'; model: ModelRef; providerRevision: number }
-  | { kind: 'run'; model: ModelRef; providerRevision: number; windowId: number; id: string; text: string }
+  | { kind: 'select-model'; model: ModelRef }
+  | { kind: 'run'; model: ModelRef; windowId: number; id: string; text: string }
   | { kind: 'queue'; runId: string; queue: QueueKind; id: string; text: string }
   | { kind: 'stop'; runId: string }
   | { kind: 'recall'; runId: string }
@@ -23,8 +22,7 @@ export interface SessionPanel { send(reply: PanelReply): void; connected(): bool
 export interface RunOrigin { sessionId: string; windowId: number }
 export interface SessionOptions {
   store: SessionStore;
-  isModelChoiceCurrent(command: Extract<PanelCommand, { kind: 'run' | 'select-model' }>): boolean;
-  resolveModel(ref: ModelRef): RunModel | undefined | Promise<RunModel | undefined>;
+  resolveModel(ref: ModelRef): RunModel | undefined;
   executeCode(origin: RunOrigin, code: string, signal: AbortSignal, store: CodemodeStore): Promise<CodemodeOutcome>;
   changed(): void;
 }
@@ -37,47 +35,80 @@ interface ActiveRun {
 
 const userMessage = (content: string): UserMessage => ({ role: 'user', content, timestamp: Date.now() });
 const review = (item: QueuedMessage): QueuedMessage => ({ ...item, state: 'review', returnId: undefined });
-const emptySession = (id: string): SessionRecord => ({ id, history: [], queue: [], store: {} });
-const ongoing = (run: SessionRecord['run']) => run?.status === 'running' || run?.status === 'stopping';
+const emptySession = (id: string): SessionRecord => ({
+  id, messages: [], execution: { pendingTools: [], userIds: {} }, queue: [], store: {},
+});
+const ongoing = (run: RunView | undefined) => run?.status === 'running' || run?.status === 'stopping';
 const messageText = (message: Message) => typeof message.content === 'string' ? message.content :
   message.content.filter(part => part.type === 'text').map(part => part.text).join('');
+const appendUser = (session: SessionRecord, id: string, message: UserMessage): SessionRecord => ({
+  ...session, messages: [...session.messages, message], execution: {
+    ...session.execution, userIds: { ...session.execution.userIds, [session.messages.length]: id },
+  },
+});
 
-function transcript(session: SessionRecord): Message[] {
-  return session.history.flatMap((entry): Message[] => {
-    if (entry.role === 'user') return [entry.message];
-    return [entry.message, ...entry.tools.map((tool): Message => ({
-      role: 'toolResult', toolCallId: tool.id, toolName: tool.name, timestamp: entry.message.timestamp,
-      isError: tool.status !== 'succeeded',
-      content: [{ type: 'text', text: 'text' in tool ? tool.text : tool.status === 'started'
-        ? 'Result unknown; the tool began, but no result was saved.' : 'Tool not executed.' }, ...('images' in tool ? tool.images ?? [] : [])],
-    }))];
-  });
+function appendResult(session: SessionRecord, message: ToolResultMessage): SessionRecord {
+  return { ...session, messages: [...session.messages, message], execution: {
+    ...session.execution, pendingTools: session.execution.pendingTools.filter(tool => tool.id !== message.toolCallId),
+  } };
 }
 
-function toolRecord(session: SessionRecord, id: string) {
-  const entry = session.history.findLast(item => item.role === 'assistant');
-  return entry?.role === 'assistant' ? entry.tools.find(tool => tool.id === id) : undefined;
+function recoverTools(session: SessionRecord): SessionRecord {
+  if (!session.execution.pendingTools.length) return session;
+  const recovered: ToolResultMessage[] = session.execution.pendingTools.map(tool => ({
+    role: 'toolResult', toolCallId: tool.id, toolName: tool.name, isError: true, timestamp: Date.now(),
+    details: tool.status === 'started' ? 'unknown' : 'not-executed',
+    content: [{ type: 'text', text: tool.status === 'started'
+      ? 'Result unknown; the tool began, but no result was saved.' : 'Tool not executed.' }],
+  }));
+  return { ...session, messages: [...session.messages, ...recovered], execution: { ...session.execution, pendingTools: [] } };
 }
 
-function settleTool(tool: ToolRecord, result: Pick<CodemodeOutcome, 'text' | 'ok' | 'images'>) {
-  Object.assign(tool, { status: result.ok ? 'succeeded' : 'error', text: result.text, ...(result.images && { images: result.images }) });
+type ToolView = { id: string; name: string; text?: string; status: PendingTool['status'] | 'unknown' | 'not-executed' | 'succeeded' | 'error' };
+type HistoryView = { role: 'user'; id: string; text: string } | { role: 'assistant'; text: string; tools: ToolView[] };
+
+function historyView(session: SessionRecord, active: boolean) {
+  let currentTools: ToolView[] = [];
+  const history: HistoryView[] = [];
+  for (const [index, message] of session.messages.entries()) {
+    if (message.role === 'user') {
+      currentTools = [];
+      history.push({ role: 'user', id: session.execution.userIds[index], text: messageText(message) });
+    } else if (message.role === 'assistant') {
+      currentTools = message.content.flatMap((part): ToolView[] => part.type === 'toolCall'
+        ? [{ id: part.id, name: part.name, status: 'intent' }] : []);
+      history.push({ role: 'assistant', text: messageText(message), tools: currentTools });
+    } else if (message.role === 'toolResult') {
+      const tool = currentTools.find(tool => tool.id === message.toolCallId);
+      if (!tool) continue;
+      if (message.details === 'unknown' || message.details === 'not-executed') tool.status = message.details;
+      else Object.assign(tool, { status: message.isError ? 'error' : 'succeeded', text: messageText(message) });
+    }
+  }
+  for (const pending of session.execution.pendingTools) {
+    const tool = currentTools.find(tool => tool.id === pending.id);
+    if (tool) tool.status = active ? pending.status : pending.status === 'started' ? 'unknown' : 'not-executed';
+  }
+  return history;
 }
 
-export function createSessions({ store, isModelChoiceCurrent, resolveModel, executeCode, changed }: SessionOptions) {
+export function createSessions({ store, resolveModel, executeCode, changed }: SessionOptions) {
   const rows = new Map<string, SessionRecord>();
   const activeRuns = new Map<string, ActiveRun>();
   const turns = new Map<string, Promise<void>>();
   const returns = new Map<string, { sessionId: string; panel: SessionPanel }>();
 
-  async function save(session: SessionRecord, durability?: IDBTransactionDurability) {
-    await store.save(session, durability);
+  async function save(session: SessionRecord) {
+    await store.save(session);
     rows.set(session.id, session);
   }
   const ready = (async () => {
     for (const saved of await store.load()) {
-      if (ongoing(saved.run) || saved.queue.some(item => item.state !== 'review')) {
-        const run = saved.run && ongoing(saved.run) ? { ...saved.run, status: 'interrupted' as const } : saved.run;
-        await save({ ...saved, run, queue: saved.queue.map(review) });
+      const run = saved.execution.run;
+      if (ongoing(run) || saved.execution.pendingTools.length || saved.queue.some(item => item.state !== 'review')) {
+        const recovered = recoverTools(saved);
+        await save({ ...recovered, execution: { ...recovered.execution, run: run && ongoing(run)
+          ? { ...run, status: 'interrupted' } : run }, queue: saved.queue.map(review) });
       } else rows.set(saved.id, saved);
     }
     if (!rows.size) await save(emptySession(crypto.randomUUID()));
@@ -100,18 +131,12 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
   function views() {
     return [...rows.values()].map(session => {
       const active = activeRuns.get(session.id);
-      const run = session.run && { ...session.run, status: active?.controller.signal.aborted ? 'stopping' as const :
-        !active && ongoing(session.run) ? 'failed' as const : session.run.status };
+      const savedRun = session.execution.run;
+      const run = savedRun && { ...savedRun, status: active?.controller.signal.aborted ? 'stopping' as const :
+        !active && ongoing(savedRun) ? 'failed' as const : savedRun.status };
       const queue = session.queue.map(item => queueState(item, active) === 'review' ? review(item) : item);
       return { id: session.id, model: session.model, run, queue, partial: active?.partial,
-        history: session.history.map(entry => entry.role === 'user' ?
-          { role: entry.role, id: entry.id, text: messageText(entry.message) } :
-          { role: entry.role, text: messageText(entry.message), tools: entry.tools.map(tool => ({
-            id: tool.id, name: tool.name, ...('text' in tool && { text: tool.text }),
-            status: entry.runId === run?.id && ongoing(run) ? tool.status :
-              tool.status === 'started' ? 'unknown' as const : tool.status === 'intent' ? 'not-executed' as const : tool.status,
-          })) }),
-      };
+        history: historyView(session, !!active) };
     });
   }
 
@@ -157,46 +182,49 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
         if (message.role === 'user') {
           const id = taken.get(message);
           if (!id) return; // The starting user message was saved with the Run.
-          await save({ ...current, queue: current.queue.filter(item => item.id !== id),
-            history: [...current.history, { role: 'user', id, message }] });
+          await save({ ...appendUser(current, id, message), queue: current.queue.filter(item => item.id !== id) });
           taken.delete(message);
         } else if (message.role === 'assistant') {
           active.partial = undefined;
           if (message.stopReason === 'aborted' || message.stopReason === 'error') return;
-          const tools = message.content.flatMap((part): ToolRecord[] => part.type === 'toolCall'
+          const pendingTools = message.content.flatMap((part): PendingTool[] => part.type === 'toolCall'
             ? [{ id: part.id, name: part.name, status: 'intent' }] : []);
-          await save({ ...current, history: [...current.history, { role: 'assistant', runId: active.id, message, tools }] });
+          await save({ ...current, messages: [...current.messages, message], execution: { ...current.execution, pendingTools } });
         } else if (message.role === 'toolResult') {
-          const next = structuredClone(current);
-          const tool = toolRecord(next, message.toolCallId);
-          if (tool?.status !== 'intent') return;
-          // Pi may reject a call before entering Code Mode (for example, invalid arguments).
-          settleTool(tool, { ok: false, text: messageText(message) });
-          await save(next);
+          // Only Pi's results for calls that never entered Code Mode are still pending here.
+          if (!current.execution.pendingTools.some(tool => tool.id === message.toolCallId && tool.status === 'intent')) return;
+          await save(appendResult(current, message));
         }
         changed();
       });
     }
-    const result = await runPrompt({ model, prompt, history: transcript({ ...session, history: session.history.slice(0, -1) }),
+    const result = await runPrompt({ model, prompt, history: session.messages.slice(0, -1),
       signal, takeMessages, onEvent,
       async executeCode(callId, code) {
         try {
           const savedStore = await inSession(sessionId, async () => {
             signal.throwIfAborted();
-            const next = structuredClone(rows.get(sessionId)!);
-            const tool = toolRecord(next, callId);
-            if (tool?.status !== 'intent') throw new Error('Missing tool intent');
-            tool.status = 'started';
-            await save(next);
+            const current = rows.get(sessionId)!;
+            const tools = current.execution.pendingTools;
+            if (!tools.some(tool => tool.id === callId && tool.status === 'intent')) throw new Error('Missing tool intent');
+            await save({ ...current, execution: { ...current.execution,
+              pendingTools: tools.map(tool => tool.id === callId ? { ...tool, status: 'started' } : tool) } });
             changed();
-            return next.store;
+            return current.store;
           });
           signal.throwIfAborted();
           const outcome = await executeCode({ sessionId, windowId }, code, signal, savedStore);
-          await inSession(sessionId, async () => {
+          return await inSession(sessionId, async () => {
             signal.throwIfAborted();
-            const next = structuredClone(rows.get(sessionId)!);
-            settleTool(toolRecord(next, callId)!, outcome);
+            const current = rows.get(sessionId)!;
+            const tool = current.execution.pendingTools.find(tool => tool.id === callId && tool.status === 'started');
+            if (!tool) throw new Error('Missing started tool');
+            const result: ToolResultMessage = {
+              role: 'toolResult', toolCallId: callId, toolName: tool.name, timestamp: Date.now(), isError: !outcome.ok,
+              content: [{ type: 'text', text: outcome.text }, ...(outcome.images ?? [])],
+              details: { calls: outcome.calls.map(call => ({ ...call })) }, durationMs: outcome.durationMs,
+            };
+            const next = appendResult(current, result);
             if (outcome.ok) {
               const { set, delete: removed } = outcome.storeWrites;
               next.store = { ...next.store, ...set };
@@ -204,8 +232,8 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
             }
             await save(next);
             changed();
+            return result;
           });
-          return outcome;
         } catch (error) {
           if (!signal.aborted) {
             active.storageFailed = true;
@@ -220,8 +248,9 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
       const status = active.storageFailed ? 'failed' : result.status;
       const requestError = !active.storageFailed && result.status === 'failed' ? result.requestError : undefined;
       try {
-        await save({ ...current, run: { id: active.id, status, ...(requestError && { requestError }) }, queue: current.queue.map(item =>
-          item.state === 'waiting' || item.state === 'taken' ? review(item) : item) });
+        const recovered = recoverTools(current);
+        await save({ ...recovered, execution: { ...recovered.execution, run: { id: active.id, status, ...(requestError && { requestError }) } },
+          queue: current.queue.map(item => item.state === 'waiting' || item.state === 'taken' ? review(item) : item) });
       } catch { /* Keep the last committed record so a new Offscreen can recover it. */ }
       finally {
         activeRuns.delete(sessionId);
@@ -266,7 +295,7 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
           stop(active);
           return;
         } else if (input.kind === 'queue' || input.kind === 'run') {
-          if (current.queue.some(item => item.id === input.id) || current.history.some(entry => entry.role === 'user' && entry.id === input.id)) {
+          if (current.queue.some(item => item.id === input.id) || Object.values(current.execution.userIds).includes(input.id)) {
             panel.send({ kind: 'accepted', id: input.id });
             return;
           }
@@ -275,14 +304,15 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
             if (!active || active.id !== input.runId || active.controller.signal.aborted) return rejected();
             await save({ ...current, queue: [...current.queue, { id: input.id, text: input.text, kind: input.queue, state: 'waiting' }] });
           } else {
-            if (active || !isModelChoiceCurrent(input)) return rejected();
-            const model = await resolveModel(input.model);
-            if (!model || !panel.connected()) return rejected();
+            if (active) return rejected();
+            const model = resolveModel(input.model);
+            if (!model) return rejected();
             const runId = crypto.randomUUID();
             const prompt = userMessage(input.text);
-            const next: SessionRecord = { ...current, model: input.model, run: { id: runId, status: 'running' },
-              queue: current.queue.map(item => queueState(item) === 'returning' ? item : review(item)),
-              history: [...current.history, { role: 'user', id: input.id, message: prompt }] };
+            const next = appendUser(recoverTools(current), input.id, prompt);
+            next.model = input.model;
+            next.execution.run = { id: runId, status: 'running' };
+            next.queue = current.queue.map(item => queueState(item) === 'returning' ? item : review(item));
             await save(next);
             const running = { id: runId, controller: new AbortController() };
             activeRuns.set(id, running);
@@ -290,7 +320,7 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
           }
           panel.send({ kind: 'accepted', id: input.id });
         } else if (input.kind === 'select-model') {
-          if (active || !isModelChoiceCurrent(input)) return rejected();
+          if (active || !resolveModel(input.model)) return rejected();
           await save({ ...current, model: input.model });
         }
         changed();
@@ -312,24 +342,7 @@ export function createSessions({ store, isModelChoiceCurrent, resolveModel, exec
       })));
   }
 
-  async function renameProvider({ from, to }: ProviderRename) {
-    await ready;
-    let failed = false;
-    for (const id of [...rows.keys()]) {
-      try {
-        await inSession(id, async () => {
-          const session = rows.get(id)!;
-          if (session.model?.provider === from) {
-            // Configuration can clear its rename record as soon as every rewritten Session is durable.
-            await save({ ...session, model: { ...session.model, provider: to } }, 'strict');
-          }
-        });
-      } catch { failed = true; }
-    }
-    if (failed) throw new Error('Unable to rewrite Session providers');
-  }
-
-  return { ready, views, command, disconnect, renameProvider };
+  return { ready, views, command, disconnect };
 }
 
 export type SessionView = ReturnType<ReturnType<typeof createSessions>['views']>[number];

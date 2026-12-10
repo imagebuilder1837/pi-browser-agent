@@ -2,14 +2,14 @@ import { advancedModelFields, compatibilityFields, customProvider, defaultProvid
   subscriptionOverrides, type Configuration, type ConfigurationChange, type ConfigurationIssue,
   type ConfiguredModel, type ProviderApi } from '../providers/configuration.ts';
 import { configurationPort, type ConfigurationMessage } from '../extension-messages.ts';
-import { subscriptionApi } from '../providers/model-options.ts';
+import { subscriptionApi } from '../subscription/openai-addresses.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
 const en = {
   general: 'General', modelServices: 'Model services', importExport: 'Import and export', save: 'Save', saved: 'Saved.',
   swapKeys: 'Use Enter for Follow-up and Alt+Enter for Steering during a Run',
   subscriptionOverrides: 'Subscription model preferences', providers: 'Custom Providers', provider: 'Provider',
-  providerId: 'Provider ID', providerName: 'Display name', baseUrl: 'Base URL', api: 'Protocol', apiKey: 'API Key (optional)',
+  providerName: 'Display name', baseUrl: 'Base URL', api: 'Protocol', apiKey: 'API Key (optional)',
   modelId: 'Model ID', modelName: 'Model display name', model: 'Model', addModel: 'Add model', removeModel: 'Remove model',
   addProvider: 'Add Provider', removeProvider: 'Delete Provider', selectProvider: 'Select a Provider',
   confirmRemove: 'Delete this Provider and its configured models?', advanced: 'Advanced settings',
@@ -25,13 +25,13 @@ const en = {
   imported: 'Configuration imported.', skipped: 'Configuration imported. The following fields or entries were skipped:',
   storageError: 'Unable to access extension settings. Reopen Settings to retry.',
   invalid: 'Invalid value.', unsupported: 'Field not supported here.', duplicate: 'This ID is already used.',
-  reserved: 'The ID openai is reserved for ChatGPT subscription.', missingAddress: 'An API Key requires a valid Base URL in the same record.',
+  missingAddress: 'An API Key requires a valid Base URL in the same record.',
 };
 const zh: typeof en = {
   general: '常规', modelServices: '模型服务', importExport: '导入与导出', save: '保存', saved: '已保存。',
   swapKeys: '运行中使用 Enter 发送 Follow-up，Alt+Enter 发送 Steering',
   subscriptionOverrides: '订阅模型偏好', providers: '自定义 Provider', provider: 'Provider',
-  providerId: 'Provider ID', providerName: '显示名', baseUrl: 'Base URL', api: '协议', apiKey: 'API Key（可选）',
+  providerName: '显示名', baseUrl: 'Base URL', api: '协议', apiKey: 'API Key（可选）',
   modelId: '模型 ID', modelName: '模型显示名', model: '模型', addModel: '添加模型', removeModel: '移除模型',
   addProvider: '添加 Provider', removeProvider: '删除 Provider', selectProvider: '选择 Provider',
   confirmRemove: '删除此 Provider 及其配置的模型？', advanced: '高级设置',
@@ -47,7 +47,7 @@ const zh: typeof en = {
   imported: '已导入配置。', skipped: '已导入配置，以下字段或条目已跳过：',
   storageError: '无法访问扩展设置。请重新打开设置页重试。',
   invalid: '值的格式无效。', unsupported: '此处不支持该字段。', duplicate: '此 ID 已被使用。',
-  reserved: 'openai 是 ChatGPT 订阅的保留 ID。', missingAddress: 'API Key 需要同条记录提供有效的 Base URL。',
+  missingAddress: 'API Key 需要同条记录提供有效的 Base URL。',
 };
 const copy = chinese ? zh : en;
 for (const node of document.querySelectorAll<HTMLElement>('[data-config-text]')) {
@@ -114,13 +114,13 @@ function editorField<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAr
 type EditorField = ReturnType<typeof editorField>;
 type EditorFields = Map<string, EditorField>;
 
-function showIssues(issues: ConfigurationIssue[], fields: EditorFields) {
+function showIssues(issues: ConfigurationIssue[], fields: EditorFields, output: HTMLElement) {
   let first: EditorField | undefined;
   for (const issue of issues) {
     let path = issue.path;
     while (!fields.has(path) && path.includes('.')) path = path.slice(0, path.lastIndexOf('.'));
     const field = fields.get(path);
-    if (!field) continue;
+    if (!field) { output.textContent = copy.invalid; continue; }
     field.error.textContent += `${field.error.textContent ? ' ' : ''}${path === issue.path ? '' : `${issue.path.slice(path.length + 1)}: `}${copy[issue.reason]}`;
     field.control.setAttribute('aria-invalid', 'true');
     const details = field.control.closest('details');
@@ -211,9 +211,6 @@ function renderProvider() {
   const editor = node('fieldset');
   editor.className = 'configuration-fields';
   const fields: EditorFields = new Map();
-  const id = editorField(editor, copy.providerId, node('input'), adding ? '' : selectedProvider);
-  id.control.spellcheck = false;
-  fields.set('id', id);
   const name = editorField(editor, copy.providerName, node('input'), saved?.name ?? '');
   fields.set('provider.name', name);
   const address = editorField(editor, copy.baseUrl, node('input'), saved?.baseUrl ?? '');
@@ -244,10 +241,9 @@ function renderProvider() {
     const editorFields = new Map(fields);
     const provider = { name: name.control.value, baseUrl: address.control.value, api: options.value,
       ...(key.value !== savedKey && { apiKey: key.value }), models: models.values(editorFields, 'provider.models') };
-    send({ kind: 'save-provider', id: id.control.value.trim(), previousId: adding ? undefined : selectedProvider, provider },
-      outputs.provider, editorFields);
+    send({ kind: 'save-provider', id: adding ? undefined : selectedProvider, provider }, outputs.provider, editorFields);
   };
-  if (adding) id.control.focus();
+  if (adding) name.control.focus();
 }
 
 function renderOverrides() {
@@ -309,17 +305,17 @@ function receive(message?: ConfigurationMessage) {
   }
   if (!request) return;
   const { output, change, fields } = request;
-  const { configuration, issues, fileError, addressChanged } = message.result;
+  const { configuration, issues, fileError, addressChanged, providerId } = message.result;
   disabled(false);
   if (fileError) { output.textContent = copy[fileError]; return; }
   if (!configuration) {
-    if (issues?.length && fields) showIssues(issues, fields);
+    if (issues?.length && fields) showIssues(issues, fields, output);
     else output.textContent = copy.invalid;
     return;
   }
   current = configuration;
   if (change.kind === 'save-provider') {
-    selectedProvider = change.id;
+    selectedProvider = providerId ?? '';
     adding = false;
     renderProviderList();
   } else if (change.kind === 'delete-provider') renderProviderList();

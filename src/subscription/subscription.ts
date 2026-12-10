@@ -1,21 +1,16 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import type { AuthorizationEvent, AuthorizationTabRequest } from './authorization-tab.ts';
-import { credentialStore, type AccountModelCatalog, type RevocationResult, type SubscriptionCredential,
-  type SubscriptionRecord, type SubscriptionRegistration } from './credential-store.ts';
-import { catalogIsFresh, listedModels, type ModelOption } from '../providers/model-options.ts';
-import { authorizationIssuer, newCallbackAddress, subscriptionResource } from './openai-addresses.ts';
-import { parameterCatalog } from './parameter-catalog.ts';
+import type { CredentialStore } from '../providers/contracts.ts';
+import { authorizationIssuer, newCallbackAddress, subscriptionProviderId, subscriptionResource } from './openai-addresses.ts';
+import { openAISubscriptionProvider } from './openai-provider.ts';
 import { exchangeTokens, parseTokens, renewCredential, revokeCredential, subscriptionRequest } from './renewal.ts';
+import type { RevocationResult, SubscriptionCredential, SubscriptionRegistration, SubscriptionState,
+  SubscriptionStore } from './subscription-state.ts';
 
 const dynamicClient = 'dynamic_agent_client';
 const planScope = 'chatgpt.tokens.use.direct';
 type SignInMode = 'sign-in' | 'enable-usage' | 'switch-account';
 type RenewalErrorCode = 'storage-failed' | 'refresh-failed' | 'refresh-invalid';
-export type SubscriptionAccessErrorCode = RenewalErrorCode | 'subscription-unavailable';
-export class SubscriptionAccessError extends Error {
-  readonly code: SubscriptionAccessErrorCode;
-  constructor(code: SubscriptionAccessErrorCode) { super(code); this.code = code; }
-}
 type SubscriptionNotice = 'authorization-open-failed' | 'authorization-closed' | 'authorization-cancelled' |
   'authorization-timeout' | 'authorization-denied' | 'authorization-invalid' | 'authorization-interrupted' |
   'token-exchange-failed' | 'identity-failed' | 'models-empty' | RenewalErrorCode;
@@ -27,7 +22,6 @@ export interface SubscriptionView {
   canSwitchAccount: boolean;
   signOut?: { local: 'pending' | 'cleared' | 'failed'; remote: RevocationResult | 'pending' };
   notice?: SubscriptionNotice;
-  models: ModelOption[];
   refreshingModels: boolean;
 }
 interface Attempt {
@@ -45,28 +39,28 @@ interface Attempt {
 interface Refresh {
   outcome: ReturnType<typeof renewCredential>;
   writes: AbortController;
-  access?: Promise<string>;
-}
-type PendingSignOut = Extract<SubscriptionRecord, { state: 'signing-out' }>;
-export const subscriptionSignedOut = new Error('Subscription signed out');
-export interface SubscriptionRunAccess {
-  getAccessToken(): Promise<string>;
-  assertCanRequest(): void;
+  access?: Promise<string | undefined>;
 }
 
 const base64Url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const secret = () => base64Url(crypto.getRandomValues(new Uint8Array(32)));
+const isCredential = (entry: SubscriptionCredential | SubscriptionState | undefined): entry is SubscriptionCredential =>
+  entry !== undefined && 'type' in entry;
 const registrationOf = ({ clientId, accountId, email }: SubscriptionRegistration): SubscriptionRegistration => ({ clientId, accountId, email });
 
-export function createSubscription(tabs: {
-  open(input: AuthorizationTabRequest): Promise<unknown>;
-  close(attemptId: string): Promise<unknown>;
-  closeOrphan(attemptId: string): Promise<boolean>;
-}, publish: () => void) {
-  const store = credentialStore();
-  const parameters = parameterCatalog(store, publish);
-  let record: SubscriptionRecord | undefined;
-  let runAuthorization = new AbortController();
+export function createSubscription({ tabs, store, credentials, publish, requestModelRefresh, transport = fetch }: {
+  tabs: {
+    open(input: AuthorizationTabRequest): Promise<unknown>;
+    close(attemptId: string): Promise<unknown>;
+    closeOrphan(attemptId: string): Promise<boolean>;
+  };
+  store: SubscriptionStore;
+  credentials: CredentialStore;
+  publish(): void;
+  requestModelRefresh(): void;
+  transport?: typeof fetch;
+}) {
+  let record: SubscriptionCredential | SubscriptionState | undefined;
   let restored = false;
   let attempt: Attempt | undefined;
   let authorizationNeedsConfirmation = false;
@@ -77,35 +71,36 @@ export function createSubscription(tabs: {
   let signOutRevocation: RevocationResult | undefined;
   let signOutFailed = false;
   let notice: SubscriptionNotice | undefined;
-  let accountCatalog: AccountModelCatalog | undefined;
-  let modelRequest: AbortController | undefined;
+  let revoking: SubscriptionCredential | undefined;
 
-  const credential = () => record && !('state' in record) ? record : undefined;
-  const registration = () => record && ('state' in record ? record.registration : registrationOf(record));
+  const saveCredential = (next: SubscriptionCredential, signal: AbortSignal) =>
+    credentials.modify(subscriptionProviderId, async () => next, { signal });
+
+  const credential = () => isCredential(record) ? record : undefined;
+  const registration = () => isCredential(record) ? registrationOf(record) : record?.registration;
   function connectionStatus(): SubscriptionView['status'] {
     if (!restored) return 'storage-unavailable';
     if (!record) return 'signed-out';
-    if ('state' in record) return record.state === 'relogin' ? 'expired' : record.state;
+    if (!isCredential(record)) return record.state === 'relogin' ? 'expired' : record.state;
     return record.scope.includes(planScope) ? 'connected' : 'missing-usage';
   }
   function view(): SubscriptionView {
     const status = connectionStatus();
     const registered = registration();
-    const state = record && 'state' in record ? record : undefined;
-    const refreshingModels = !!modelRequest || parameters.refreshing();
-    const empty = status === 'connected' && accountCatalog && accountCatalog.accountId === registered?.accountId && !accountCatalog.models.length;
+    const state = isCredential(record) ? undefined : record;
+    const refreshingModels = catalog.refreshing();
     return { status, authorizing: !!attempt, authorizationNeedsConfirmation,
-      notice: notice ?? (empty && !refreshingModels ? 'models-empty' : undefined),
+      notice: notice ?? (catalog.empty() && !refreshingModels ? 'models-empty' : undefined),
       account: registered && (registered.email || `…${registered.accountId.slice(-8)}`),
       canSwitchAccount: state?.state === 'signed-out',
       signOut: state?.state === 'signed-out' ? { local: 'cleared', remote: state.revocation } : state?.state === 'signing-out'
         ? { local: signOutFailed ? 'failed' : 'pending', remote: signOutRevocation ?? (signOutFailed ? 'unconfirmed' : 'pending') } : undefined,
-      models: status === 'connected' ? accountCatalog?.models ?? [] : [], refreshingModels };
+      refreshingModels };
   }
   function report(nextNotice: RenewalErrorCode) {
     notice = nextNotice;
     publish();
-    return new SubscriptionAccessError(nextNotice);
+    return new Error(nextNotice);
   }
   async function saveRenewal(previous: SubscriptionCredential, current: Refresh) {
     const outcome = await current.outcome;
@@ -116,31 +111,32 @@ export function createSubscription(tabs: {
       refreshUncertain = true;
       throw report('refresh-failed');
     }
-    const next: SubscriptionRecord = outcome.kind === 'rotated' ? outcome.credential :
-      { state: 'relogin', registration: registrationOf(previous) };
-    try { await store.save(next, signal); }
-    catch { signal.throwIfAborted(); throw report('storage-failed'); }
+    const next = outcome.kind === 'rotated' ? outcome.credential : { state: 'relogin', registration: registrationOf(previous) } as const;
+    try {
+      if (isCredential(next)) await saveCredential(next, signal);
+      else await store.clearCredential(next, signal);
+    } catch { signal.throwIfAborted(); throw report('storage-failed'); }
     signal.throwIfAborted();
     record = next;
     refresh = undefined;
     refreshUncertain = false;
-    if ('state' in next) throw report('refresh-invalid');
+    if (!isCredential(next)) throw report('refresh-invalid');
     if (notice === 'refresh-failed' || notice === 'storage-failed') notice = undefined;
     publish();
-    if (!next.scope.includes(planScope)) throw new SubscriptionAccessError('subscription-unavailable');
-    return next.access;
+    return next.scope.includes(planScope) ? next.access : undefined;
   }
-  async function getAccessToken() {
+  async function getAccessToken(signal: AbortSignal) {
+    signal.throwIfAborted();
     const previous = credential();
-    if (!previous || connectionStatus() !== 'connected') throw new SubscriptionAccessError('subscription-unavailable');
+    if (!previous || connectionStatus() !== 'connected') return;
     const now = Date.now();
-    if (previous.expiresAt > now) return previous.access;
+    if (previous.expires > now) return previous.access;
     if (!previous.refresh) {
       // An unrenewable record takes the same committed path as a rejected refresh.
       refresh ??= { outcome: Promise.resolve({ kind: 'invalid' }), writes: new AbortController() };
     } else if (!refresh) {
       if ((previous.earliestRefreshAt ?? 0) > now) throw report('refresh-failed');
-      refresh = { outcome: renewCredential({ ...previous, refresh: previous.refresh }), writes: new AbortController() };
+      refresh = { outcome: renewCredential(previous, transport), writes: new AbortController() };
     }
     const current = refresh;
     return current.access ??= new Promise((resolve, reject) => {
@@ -153,42 +149,10 @@ export function createSubscription(tabs: {
       }).then(resolve, reject);
     });
   }
-  function runAccess(): SubscriptionRunAccess {
-    // The captured authorization survives token rotation, but cannot be used after a new sign-in.
-    const signal = runAuthorization.signal;
-    function assertCanRequest() {
-      signal.throwIfAborted();
-      if (connectionStatus() !== 'connected') throw new SubscriptionAccessError('subscription-unavailable');
-    }
-    return { assertCanRequest, async getAccessToken() {
-      assertCanRequest();
-      return getAccessToken();
-    } };
-  }
-  function cancelModelRequest() {
-    modelRequest?.abort();
-    modelRequest = undefined;
-  }
-  async function refreshAccountModels(force: boolean) {
-    const accountId = credential()?.accountId;
-    if (modelRequest || !accountId || connectionStatus() !== 'connected' ||
-        (!force && accountCatalog?.accountId === accountId && catalogIsFresh(accountCatalog.checkedAt))) return;
-    const current = modelRequest = new AbortController();
-    publish();
-    try {
-      const access = await getAccessToken();
-      current.signal.throwIfAborted();
-      const response = await subscriptionRequest(`${subscriptionResource}/models`, { headers: { Authorization: `Bearer ${access}` } }, current.signal);
-      if (!response.ok) return;
-      const next = { accountId, models: listedModels(await response.json()), checkedAt: Date.now() };
-      await store.saveAccountCatalog(next, current.signal);
-      if (modelRequest === current) accountCatalog = next;
-    } catch { /* Keep the last successful catalog. */ }
-    finally { if (modelRequest === current) { modelRequest = undefined; publish(); } }
-  }
-  async function refreshModels(force = false) {
-    await Promise.all([refreshAccountModels(force), parameters.refresh(force)]);
-  }
+  const catalog = openAISubscriptionProvider({
+    account: () => connectionStatus() === 'connected' ? credential()?.accountId : undefined,
+    accessToken: getAccessToken, publish, transport,
+  });
   async function finish(current: Attempt, nextNotice?: SubscriptionNotice) {
     if (attempt !== current || current.finishing) return;
     current.finishing = true;
@@ -257,7 +221,7 @@ export function createSubscription(tabs: {
     let failure: SubscriptionNotice = 'token-exchange-failed';
     try {
       const response = await exchangeTokens({ grant_type: 'authorization_code', client_id: clientId, code,
-        code_verifier: current.verifier, redirect_uri: current.redirect }, signal);
+        code_verifier: current.verifier, redirect_uri: current.redirect }, signal, transport);
       const receivedAt = Date.now();
       if (!response.ok) throw new Error('Token exchange failed');
       const tokens = await response.json();
@@ -265,7 +229,7 @@ export function createSubscription(tabs: {
       const access = parseTokens(tokens, receivedAt);
       failure = 'identity-failed';
       const jwks = createRemoteJWKSet(new URL(`${authorizationIssuer}/.well-known/jwks.json`), {
-        [customFetch]: (url, options) => subscriptionRequest(url, options, AbortSignal.any([signal, options.signal])),
+        [customFetch]: (url, options) => subscriptionRequest(url, options, AbortSignal.any([signal, options.signal]), transport),
       });
       const { payload } = await jwtVerify(tokens.id_token, jwks, { issuer: authorizationIssuer, audience: clientId,
         algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'sub', 'nonce'], clockTolerance: 5 });
@@ -274,44 +238,42 @@ export function createSubscription(tabs: {
           (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId) ||
           (payload.azp !== undefined && payload.azp !== clientId)) throw new Error('Unexpected identity claims');
       const email = payload.email_verified === true && typeof payload.email === 'string' ? payload.email : current.registration?.email;
-      const next: SubscriptionCredential = { ...access, clientId, accountId: payload.sub, email };
+      const next: SubscriptionCredential = { ...access, type: 'oauth', clientId, accountId: payload.sub, email };
       failure = 'storage-failed';
-      await store.save(next, signal);
+      await saveCredential(next, signal);
       record = next;
-      runAuthorization.abort(new SubscriptionAccessError('subscription-unavailable'));
-      runAuthorization = new AbortController();
-      cancelModelRequest();
       signOutRevocation = undefined;
       await finish(current);
-      void refreshModels(true);
+      requestModelRefresh();
     } catch { await finish(current, failure); }
   }
-  async function clearSignedOut(pending: PendingSignOut, revocation: RevocationResult) {
-    const next = { state: 'signed-out', registration: pending.registration, revocation } as const;
-    try { await store.save(next); record = next; }
-    catch { signOutFailed = true; }
+  async function clearSignedOut(registration: SubscriptionRegistration, revocation: RevocationResult) {
+    const next = { state: 'signed-out', registration, revocation } as const;
+    try {
+      await store.clearCredential(next);
+      record = next;
+    } catch { signOutFailed = true; }
   }
   function signOut() {
     if (signOutTask) return signOutTask;
     const registered = registration();
     if (attempt || !registered || connectionStatus() === 'signed-out' || !restored) return;
-    const existing = record && 'state' in record && record.state === 'signing-out' ? record : undefined;
-    const pending: PendingSignOut = existing ?? { state: 'signing-out', registration: registered, credential: credential() };
+    revoking ??= credential();
+    const pending = { state: 'signing-out', registration: registered } as const;
     record = pending;
     signOutFailed = false;
     notice = undefined;
-    runAuthorization.abort(subscriptionSignedOut);
-    refresh?.writes.abort(subscriptionSignedOut);
-    cancelModelRequest();
+    refresh?.writes.abort();
     signOutTask = (async () => {
       if (!signOutRevocation) {
-        try { await store.save(pending); }
+        try { await store.saveSigningOut(pending); }
         catch { signOutFailed = true; return; }
-        signOutRevocation = pending.credential ? await revokeCredential(pending.credential, refreshUncertain, refresh?.outcome) : 'not-needed';
+        signOutRevocation = revoking ? await revokeCredential(revoking, refreshUncertain, refresh?.outcome, transport) : 'not-needed';
+        revoking = undefined;
       }
       refresh = undefined;
       refreshUncertain = false;
-      await clearSignedOut(pending, signOutRevocation);
+      await clearSignedOut(registered, signOutRevocation);
     })().finally(() => { signOutTask = undefined; publish(); });
     publish();
     return signOutTask;
@@ -329,7 +291,7 @@ export function createSubscription(tabs: {
           notice = 'authorization-interrupted';
         } else {
           authorizationNeedsConfirmation = true;
-          if (confirmClosed || typeof pending === 'string' && await tabs.closeOrphan(pending)) {
+          if (confirmClosed || await tabs.closeOrphan(pending)) {
             await store.endAuthorization();
             authorizationNeedsConfirmation = false;
             notice = 'authorization-interrupted';
@@ -342,16 +304,22 @@ export function createSubscription(tabs: {
   }
 
   return {
-    view, getAccessToken, runAccess, signIn, refreshModels, parameterModels: parameters.models, authorizationEvent, signOut, recoverAuthorization,
+    view, provider: catalog.provider, signIn, authorizationEvent, signOut, recoverAuthorization,
     async restore() {
-      try { record = await store.read(); restored = true; }
-      catch { notice = 'storage-failed'; }
+      try {
+        const saved = await store.read();
+        if (saved?.state === 'signing-out') {
+          // A durable logout marker takes precedence over tokens left behind by an interrupted logout.
+          record = saved;
+          signOutRevocation = 'unconfirmed';
+          await clearSignedOut(saved.registration, signOutRevocation);
+        } else {
+          const stored = await credentials.read(subscriptionProviderId);
+          record = stored?.type === 'oauth' ? stored as SubscriptionCredential : saved;
+        }
+        restored = true;
+      } catch { notice = 'storage-failed'; }
       await recoverAuthorization();
-      if (record && 'state' in record && record.state === 'signing-out') {
-        signOutRevocation = 'unconfirmed';
-        await clearSignedOut(record, signOutRevocation);
-      }
-      await Promise.all([parameters.ready, store.readAccountCatalog().then(value => { accountCatalog = value; }).catch(() => {})]);
       publish();
     },
     confirmAuthorizationClosed() {

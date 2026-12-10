@@ -4,7 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { createPanelController } from '../src/ui/panel-controller.ts';
 
 const snapshot = (queue = [], history = []) => ({
-  kind: 'snapshot', sessions: [{ id: 'a', queue, history }], providerRevision: 3,
+  kind: 'snapshot', sessions: [{ id: 'a', queue, history }],
 });
 const model = { provider: 'local', id: 'model' };
 const returnMessage = { kind: 'return', sessionId: 'a', returnId: 'return', messages: [{ id: 'sent', text: 'Returned' }] };
@@ -43,7 +43,7 @@ test('submission waits for storage and acceptance removes only untouched spans',
   write.resolve();
   await flush();
   assert.equal(sent[0].text, 'abc');
-  assert.equal(sent[0].providerRevision, 3);
+  assert.deepEqual(sent[0].model, model);
   draft.receive({ kind: 'accepted', id: sent[0].id });
   assert.equal(draft.view().draft.text, '新');
   await flush();

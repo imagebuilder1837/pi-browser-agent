@@ -1,5 +1,5 @@
 import type { PanelCommand, PanelMessage } from '../extension-messages.ts';
-import type { ModelRef } from '../providers/model-options.ts';
+import type { ModelRef } from '../providers/contracts.ts';
 import type { QueueKind } from '../session/run.ts';
 
 type Snapshot = Extract<PanelMessage, { kind: 'snapshot' }>;
@@ -179,8 +179,7 @@ export function createPanelController({ load, save, changed, problem }: Adapters
     const run = current.run;
     const message = { sessionId: current.id, id: crypto.randomUUID(), text };
     const command: PanelCommand | undefined = run?.status === 'running' ? { ...message, kind: 'queue', runId: run.id, queue: kind } :
-      run?.status !== 'stopping' && model && snapshot ? { ...message, kind: 'run', windowId, model,
-        providerRevision: snapshot.providerRevision } : undefined;
+      run?.status !== 'stopping' && model && snapshot ? { ...message, kind: 'run', windowId, model } : undefined;
     if (!command) return;
     state.drafts[current.id] = text;
     state.submission = { sessionId: message.sessionId, id: message.id, spans: [[0, text.length]] };
@@ -221,7 +220,7 @@ export function createPanelController({ load, save, changed, problem }: Adapters
     checkModels: () => send({ kind: 'check-models' }),
     selectModel(model?: ModelRef) {
       const current = session();
-      if (current && model && snapshot) send({ kind: 'select-model', sessionId: current.id, model, providerRevision: snapshot.providerRevision });
+      if (current && model && snapshot) send({ kind: 'select-model', sessionId: current.id, model });
       changed('controls');
     },
     returnToDraft(id: string) {

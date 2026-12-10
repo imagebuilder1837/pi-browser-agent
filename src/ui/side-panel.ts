@@ -1,8 +1,7 @@
 import { createPanelController, type PanelState } from './panel-controller.ts';
 import { panelPort, type PanelMessage } from '../extension-messages.ts';
-import { modelKey } from '../providers/model-options.ts';
+import { modelKey } from '../providers/contracts.ts';
 import type { ModelRequestError } from '../session/run.ts';
-import { subscriptionText } from './subscription-text.ts';
 import { chinese, connect, element, text } from './ui.ts';
 
 const labels = chinese ? {
@@ -13,7 +12,7 @@ const labels = chinese ? {
   intent: '待执行', started: '正在执行', succeeded: '已成功', error: '失败', unknown: '结果未知', 'not-executed': '未执行',
   rejected: '会话状态已变化，或所选模型不可用。请重试。', storageFailed: '无法保存或读取会话或草稿。',
   'model-http': (status: number) => `模型请求失败（HTTP ${status}）。`, 'model-network': '无法完成模型网络请求。',
-  'model-response': '无法处理模型响应。', 'subscription-unavailable': '此请求的订阅授权不可用。',
+  'model-response': '无法处理模型响应。',
 } : {
   sessions: 'Session', create: 'New session', unnamed: 'Session', you: 'You', assistant: 'Assistant',
   interrupted: 'Run interrupted.', unavailableModel: 'Unavailable', review: 'Review / resend', toDraft: 'Return to draft',
@@ -22,7 +21,7 @@ const labels = chinese ? {
   intent: 'Waiting to execute', started: 'Executing', succeeded: 'Succeeded', error: 'Failed', unknown: 'Result unknown', 'not-executed': 'Not executed',
   rejected: 'The session changed, or the selected model is unavailable. Try again.', storageFailed: 'Unable to save or load the session or draft.',
   'model-http': (status: number) => `The model request failed (HTTP ${status}).`, 'model-network': 'Unable to complete the model network request.',
-  'model-response': 'Unable to process the model response.', 'subscription-unavailable': 'Subscription authorization is unavailable for this request.',
+  'model-response': 'Unable to process the model response.',
 };
 const sessions = element<HTMLSelectElement>('session');
 const create = element<HTMLButtonElement>('new-session');
@@ -138,7 +137,6 @@ function renderSession() {
 function requestErrorText(error: ModelRequestError) {
   const { kind } = error;
   if (kind === 'model-http') return labels[kind](error.status);
-  if (kind === 'refresh-failed' || kind === 'refresh-invalid' || kind === 'storage-failed') return subscriptionText[kind];
   return labels[kind];
 }
 

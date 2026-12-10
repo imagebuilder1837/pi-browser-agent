@@ -3,10 +3,14 @@ import { OpenAICompletionsCompatSchema, OpenAIResponsesCompatSchema } from '@ear
 import { ModelCostSchema, ModelInputLimitsSchema, ModelInputModalitySchema, ThinkingLevelMapSchema } from '@earendil-works/pi-ai/providers/model-schema';
 import { arr, bool, compile, int, str } from '@earendil-works/pi-schema';
 
-import { subscriptionApi, subscriptionProviderId } from './model-options.ts';
+import { subscriptionApi, subscriptionProviderId } from '../subscription/openai-addresses.ts';
 export const defaultProviderApi = 'openai-responses';
 export const providerApis = [defaultProviderApi, 'openai-completions'] as const;
 export type ProviderApi = typeof providerApis[number];
+export const defaultModelParameters = (): Pick<Model<ProviderApi>, 'reasoning' | 'input' | 'contextWindow' | 'maxTokens' | 'cost'> => ({
+  reasoning: false, input: ['text'], contextWindow: 128_000, maxTokens: 16_384,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+});
 export type ModelParameters = Partial<Pick<Model<ProviderApi>, 'name' | 'reasoning' | 'thinkingLevelMap' |
   'input' | 'inputLimits' | 'contextWindow' | 'maxTokens' | 'compat'>> & { cost?: Partial<ModelCost> };
 export type ConfiguredModel = ModelParameters & { id: string };
@@ -23,7 +27,6 @@ export interface Configuration {
   settings: { swapSteeringAndFollowUp: boolean };
   providers: Record<string, CustomProvider | SubscriptionProvider>;
 }
-export interface ProviderRename { from: string; to: string }
 
 export const emptyConfiguration = (): Configuration => ({ schemaVersion: 1, settings: { swapSteeringAndFollowUp: false }, providers: {} });
 export const customProvider = (provider: CustomProvider | SubscriptionProvider | undefined): provider is CustomProvider =>
@@ -33,10 +36,10 @@ export function subscriptionOverrides(configuration: Configuration) {
   return provider && !customProvider(provider) ? provider.modelOverrides : {};
 }
 
-export type ConfigurationIssue = { path: string; reason: 'invalid' | 'unsupported' | 'duplicate' | 'reserved' | 'missingAddress' };
+export type ConfigurationIssue = { path: string; reason: 'invalid' | 'unsupported' | 'duplicate' | 'missingAddress' };
 export type ConfigurationChange =
   | { kind: 'save-general'; swapSteeringAndFollowUp: boolean }
-  | { kind: 'save-provider'; previousId?: string; id: string; provider: unknown }
+  | { kind: 'save-provider'; id?: string; provider: unknown }
   | { kind: 'delete-provider'; id: string }
   | { kind: 'save-subscription-overrides'; models: unknown }
   | { kind: 'import'; json: string };
@@ -44,7 +47,7 @@ export interface ConfigurationResult {
   configuration?: Configuration;
   issues?: ConfigurationIssue[];
   fileError?: 'syntax' | 'version';
-  rename?: ProviderRename;
+  providerId?: string;
   addressChanged?: boolean;
 }
 
@@ -53,7 +56,7 @@ const record = (value: unknown): value is Fields => !!value && typeof value === 
 const own = <T>(value: Record<string, T>, key: string) => Object.hasOwn(value, key) ? value[key] : undefined;
 const identifier = (value: unknown): value is string => typeof value === 'string' && !!value &&
   value === value.trim() && !/[\x00-\x1f\x7f]/.test(value);
-const providerId = (value: unknown): value is string => identifier(value) && !value.includes('/');
+const providerId = (value: string) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const providerApi = (value: unknown): value is ProviderApi => providerApis.some(api => api === value);
 
 export function normalizedBaseUrl(value: unknown): string | undefined {
@@ -189,7 +192,7 @@ function importConfiguration(current: Configuration, json: string, report: Repor
     if (!record(raw.providers)) report('providers');
     else for (const [id, value] of Object.entries(raw.providers)) {
       const path = `providers.${id}`;
-      if (!providerId(id) || !record(value)) { report(path); continue; }
+      if ((id !== subscriptionProviderId && !providerId(id)) || !record(value)) { report(path); continue; }
       if (id === subscriptionProviderId) {
         for (const key of Object.keys(value)) if (key !== 'modelOverrides') report(`${path}.${key}`, 'unsupported');
         if (!('modelOverrides' in value)) continue;
@@ -225,25 +228,20 @@ export function updateConfiguration(current: Configuration, change: Configuratio
       providers: { ...current.providers, [subscriptionProviderId]: { modelOverrides } } } };
   }
   if (change.kind !== 'save-provider' && change.kind !== 'delete-provider') return {};
-  const { id } = change;
-  if (!providerId(id)) report('id');
-  else if (id === subscriptionProviderId) report('id', 'reserved');
-  if (issues.length) return { issues };
+  const previous = change.id === undefined ? undefined : own(current.providers, change.id);
+  if (change.id !== undefined && !customProvider(previous)) return { issues: [{ path: 'provider', reason: 'invalid' }] };
   const providers = { ...current.providers };
   if (change.kind === 'delete-provider') {
-    delete providers[id];
+    delete providers[change.id];
     return { configuration: { ...current, providers } };
   }
-  const previous = change.previousId === undefined ? undefined : own(providers, change.previousId);
-  if (change.previousId !== undefined && !customProvider(previous)) report('id');
-  else if (id !== change.previousId && Object.hasOwn(providers, id)) report('id', 'duplicate');
-  if (!record(change.provider)) return { issues: [{ path: 'baseUrl', reason: 'invalid' }] };
+  if (!record(change.provider)) return { issues: [{ path: 'provider.baseUrl', reason: 'invalid' }] };
   const provider = mergeProvider(change.provider, undefined, 'provider', report, false);
   if (!provider || issues.length) return { issues };
   if (customProvider(previous) && !('apiKey' in change.provider) && previous.apiKey) provider.apiKey = previous.apiKey;
-  const rename = change.previousId !== undefined && id !== change.previousId ? { from: change.previousId, to: id } : undefined;
-  if (rename) delete providers[rename.from];
-  return { configuration: { ...current, providers: { ...providers, [id]: provider } }, rename,
+  const id = change.id ?? crypto.randomUUID();
+  if (change.id === undefined && Object.hasOwn(providers, id)) throw new Error('Generated Provider ID already exists');
+  return { configuration: { ...current, providers: { ...providers, [id]: provider } }, providerId: id,
     addressChanged: customProvider(previous) && previous.baseUrl !== provider.baseUrl };
 }
 

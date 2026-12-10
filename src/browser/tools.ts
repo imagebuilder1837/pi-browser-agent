@@ -1,10 +1,10 @@
+import { compile, type Static } from '@earendil-works/pi-schema';
 import { BrowserAction, cdpPages, PendingDialog, ToolFailure, untilAbort, type Debugger } from './cdp.ts';
-import { browserToolError, dialogActions, isBrowserTool, navigationTypes, timeoutRange,
-  type BrowserToolName, type DialogAction, type InvokeBrowserTool } from './tool-contract.ts';
+import { browserToolCatalog, browserToolError, dialogActions, isBrowserTool, type InvokeBrowserTool } from './tool-contract.ts';
 import { DocumentSession, isWebUrl, mainDocument, PageSnapshots, waitForText } from './elements.ts';
 import { clickAt, dispatchPointer, fillControl, keyEvents, pointAt, pressKey, selectOption, typeText } from './input.ts';
 import { takeScreenshot } from './screenshot.ts';
-import { navigate, type Navigation } from './navigation.ts';
+import { navigate } from './navigation.ts';
 import { isAuthorizationCallback } from '../subscription/openai-addresses.ts';
 import type { RunOrigin } from '../session/sessions.ts';
 
@@ -14,101 +14,22 @@ export type Browser = {
   debugger: Debugger;
 };
 
-type Field = { uid: string; value: string };
-type Input = {
-  pageId: string; windowId?: number; url?: string; timeout?: number; type?: Navigation['type']; ignoreCache?: boolean;
-  initScript?: string; handleBeforeUnload?: Navigation['handleBeforeUnload']; bringToFront?: true;
-  function?: string; args?: unknown[]; dialogAction?: string; text?: string | string[]; visible?: boolean;
-  uid?: string; dblClick?: boolean; value?: string; elements?: Field[]; key?: string;
-  fullPage?: boolean; x?: number; y?: number;
-  dialogId?: string; action?: DialogAction; promptText?: string;
-};
+const schemas = new Map(browserToolCatalog.tools.map(tool => [tool.name, compile(tool.inputSchema)]));
+type Inputs = Static<typeof browserToolCatalog.tools[number]['inputSchema']>;
+type Keys<T> = T extends unknown ? keyof T : never;
+type Property<T, K> = T extends unknown ? K extends keyof T ? T[K] : never : never;
+type Input = { [K in Keys<Inputs>]?: Property<Inputs, K> };
+type Field = NonNullable<Input['elements']>[number];
 const ok = <T extends object>(data: T) => ({ status: 'ok', ...data } as const);
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
-const optional = (value: unknown, type: 'string' | 'boolean') => value === undefined || typeof value === type;
 const answer = (value: unknown) => dialogActions.some(action => action === value);
-const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const field = (value: unknown): value is Field => Boolean(value && typeof value === 'object' && 'uid' in value && nonempty(value.uid) &&
-  'value' in value && typeof value.value === 'string');
 const invalid = (message: string) => new ToolFailure('INVALID_ARGUMENTS', message);
 const unavailable = () => new ToolFailure('PAGE_UNAVAILABLE', 'Page is closed or outside the browser tools’ scope.');
 
-function absoluteUrl(value: unknown) {
-  if (!nonempty(value)) throw invalid('Provide an absolute URL.');
+function absoluteUrl(value: string) {
   let parsed: URL;
   try { parsed = new URL(value); } catch { throw invalid('Provide an absolute URL.'); }
   if (isAuthorizationCallback(parsed)) throw unavailable();
-}
-
-function validate(name: BrowserToolName, args: unknown): Input {
-  if (name === 'list_pages') return {} as Input;
-  if (!args || typeof args !== 'object') throw invalid('Provide an object with the tool arguments.');
-  const input = args as Input;
-  if (name !== 'new_page' && !nonempty(input.pageId)) throw invalid('Provide a pageId from list_pages or new_page.');
-  if (input.timeout !== undefined && (!['new_page', 'navigate_page', 'evaluate_script', 'wait_for'].includes(name) ||
-      !integer(input.timeout) || input.timeout < timeoutRange.minimum || input.timeout > timeoutRange.maximum)) {
-    throw invalid('Use a positive integer timeout in milliseconds on a tool that supports it.');
-  }
-  switch (name) {
-    case 'new_page':
-      absoluteUrl(input.url);
-      if (input.windowId !== undefined && !integer(input.windowId)) throw invalid('Provide a valid windowId.');
-      break;
-    case 'navigate_page': {
-      const type = input.type === undefined && input.url !== undefined ? 'url' : input.type;
-      if (!type || !navigationTypes.includes(type)) throw invalid('Specify url, back, forward, or reload.');
-      if (type === 'url') absoluteUrl(input.url);
-      else if (input.url !== undefined) throw invalid('Use url with URL navigation.');
-      if (input.ignoreCache !== undefined && (type !== 'reload' || typeof input.ignoreCache !== 'boolean')) throw invalid('Use ignoreCache with reload.');
-      if (input.initScript !== undefined && (!nonempty(input.initScript) || (type !== 'url' && type !== 'reload'))) throw invalid('Use initScript with URL navigation or reload.');
-      if (input.handleBeforeUnload !== undefined && !answer(input.handleBeforeUnload)) throw invalid('Use accept or dismiss for handleBeforeUnload.');
-      return { ...input, type };
-    }
-    case 'select_page':
-      if (input.bringToFront !== true) throw invalid('Supply bringToFront: true to switch to this page.');
-      break;
-    case 'evaluate_script':
-      if (!nonempty(input.function) || !input.function.trim() || (input.args !== undefined && !Array.isArray(input.args)) || !optional(input.dialogAction, 'string')) {
-        throw invalid('Expected a function string, optional argument array, and optional dialog answer.');
-      }
-      break;
-    case 'wait_for':
-      if (!Array.isArray(input.text) || !input.text.length || !input.text.every(nonempty) || !optional(input.visible, 'boolean')) {
-        throw invalid('Provide a nonempty text array and an optional visible boolean.');
-      }
-      break;
-    case 'take_screenshot':
-      if (!optional(input.fullPage, 'boolean') || (input.uid !== undefined && !nonempty(input.uid)) || (input.fullPage && input.uid !== undefined)) {
-        throw invalid('Choose the viewport, fullPage:true, or an element uid. Full page and element capture are mutually exclusive.');
-      }
-      break;
-    case 'click_at':
-      if (!Number.isFinite(input.x) || !Number.isFinite(input.y) || !optional(input.dblClick, 'boolean')) {
-        throw invalid('Provide finite x and y coordinates in viewport CSS pixels, and an optional dblClick boolean.');
-      }
-      break;
-    case 'click':
-    case 'hover':
-      if (!nonempty(input.uid) || !optional(input.dblClick, 'boolean')) throw invalid('Provide an element uid.');
-      break;
-    case 'fill':
-      if (!field(input)) throw invalid('Provide a uid and a string value.');
-      break;
-    case 'fill_form':
-      if (!Array.isArray(input.elements) || !input.elements.every(field)) throw invalid('Provide the ordered elements as {uid, value} objects.');
-      break;
-    case 'press_key':
-      if (!nonempty(input.key)) throw invalid('Provide a key or key chord.');
-      break;
-    case 'type_text':
-      if (typeof input.text !== 'string') throw invalid('Provide the text to type.');
-      break;
-    case 'handle_dialog':
-      if (!nonempty(input.dialogId) || !answer(input.action) || !optional(input.promptText, 'string')) {
-        throw invalid('Provide a dialogId and accept or dismiss, with optional prompt text.');
-      }
-  }
-  return input;
 }
 
 export function createBrowserTools(browser: Browser, authorizationTabIds: () => Promise<ReadonlySet<number>>,
@@ -138,7 +59,11 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
     };
     try {
       if (!isBrowserTool(name)) throw new ToolFailure('UNKNOWN_TOOL', 'Unknown browser tool.');
-      const input = validate(name, args);
+      const argument = name === 'list_pages' && args == null ? {} : args;
+      if (!schemas.get(name)!.check(argument)) throw invalid(`Arguments do not match the ${name} tool schema.`);
+      const input: Input = argument;
+      if (name === 'new_page' || (name === 'navigate_page' && (input.type ?? 'url') === 'url')) absoluteUrl(input.url!);
+      if (name === 'evaluate_script' && !input.function!.trim()) throw invalid('Provide a non-blank function string.');
       const timeout = input.timeout ?? (name === 'new_page' || name === 'navigate_page' ? 10_000 : 5_000);
       const current = action = new BrowserAction(AbortSignal.any([signal, AbortSignal.timeout(timeout)]));
       const epoch = await current.run(browserEpoch);
@@ -169,14 +94,15 @@ export function createBrowserTools(browser: Browser, authorizationTabIds: () => 
         activeAtStart = created.active;
         pageId = id(tabId);
       } else {
-        const suffix = input.pageId.slice(epoch.length + 1);
-        if (!input.pageId.startsWith(`${epoch}:`) || !/^\d+$/.test(suffix) || !integer(Number(suffix)) || id(Number(suffix)) !== input.pageId) {
+        const page = input.pageId!;
+        const suffix = page.slice(epoch.length + 1);
+        if (!page.startsWith(`${epoch}:`) || !/^\d+$/.test(suffix) || !Number.isSafeInteger(Number(suffix)) || id(Number(suffix)) !== page) {
           throw unavailable();
         }
         tabId = Number(suffix);
         const tab = await ordinaryTab(tabId);
         activeAtStart = tab.active;
-        pageId = input.pageId;
+        pageId = page;
         if (name === 'close_page') {
           const tabs = await current.run(() => browser.tabs.query({ windowId: tab.windowId }));
           if (tabs.length < 2) throw new ToolFailure('LAST_TAB', 'The last tab in a window stays open.');

@@ -15,7 +15,7 @@ const namespaces = [
 const pageId = str({ minLength: 1 });
 const uid = str({ minLength: 1 });
 const dialogId = str({ minLength: 1 });
-export const timeoutRange = { minimum: 1, maximum: 2 ** 31 - 1 } as const;
+const timeoutRange = { minimum: 1, maximum: 2 ** 31 - 1 } as const;
 const historyDirections = ['back', 'forward'] as const;
 export const navigationTypes = ['url', ...historyDirections, 'reload'] as const;
 export const dialogActions = ['accept', 'dismiss'] as const;
@@ -56,7 +56,7 @@ function result(success: Properties, { reportsDialog = false, details = {} }: { 
   return union(receipts);
 }
 
-function tool(namespace: typeof namespaces[number]['name'], description: string, inputSchema: Schema, outputSchema: Schema) {
+function tool<T extends Schema>(namespace: typeof namespaces[number]['name'], description: string, inputSchema: T, outputSchema: Schema) {
   return { namespace, description, inputSchema, outputSchema };
 }
 
@@ -64,7 +64,7 @@ const tools = {
   list_pages: tool('pages', 'List ordinary browser tabs across all windows. Call as tools.list_pages() with no arguments.', obj({}),
     result({ pages: arr(obj({ pageId, windowId: int(), title: str(), url: str(), active: bool() })) })),
   new_page: tool('pages', 'Open a background tab and report its initial navigation. Defaults to the Run window.',
-    obj({ url, windowId: opt(int({ minimum: 0 })), timeout }),
+    obj({ url, windowId: opt(int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })), timeout }),
     result({ pageId, ...navigation }, { reportsDialog: true, details: navigationProgress })),
   navigate_page: tool('pages', 'Navigate by URL, history or reload. The receipt reports document change separately from readiness.',
     union([

@@ -1,6 +1,6 @@
 import type { AuthorizationTabRequest } from './subscription/authorization-tab.ts';
 import type { Configuration, ConfigurationResult } from './providers/configuration.ts';
-import type { ModelChoice } from './providers/model-options.ts';
+import type { ModelChoice } from './providers/contracts.ts';
 import type { PanelCommand as SessionPanelCommand, PanelReply, SessionView } from './session/sessions.ts';
 import type { SubscriptionView } from './subscription/subscription.ts';
 
@@ -16,7 +16,7 @@ export type SettingsCommand = { kind: 'sign-in' | 'enable-usage' | 'switch-accou
   'confirm-authorization-closed' | 'refresh-models' | 'sign-out' };
 export interface Snapshot { subscription: SubscriptionView }
 export type PanelMessage = ({ kind: 'snapshot'; sessions: SessionView[]; modelOptions: ModelChoice[];
-  swapSteeringAndFollowUp: boolean; providerRevision: number } & Snapshot) | PanelReply;
+  swapSteeringAndFollowUp: boolean } & Snapshot) | PanelReply;
 export const browserToolPort = 'browser-tool';
 export const configurationPort = 'configuration';
 export const settingsPort = 'settings';

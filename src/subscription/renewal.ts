@@ -1,4 +1,4 @@
-import type { RevocationResult, SubscriptionCredential } from './credential-store.ts';
+import type { RevocationResult, SubscriptionCredential } from './subscription-state.ts';
 import { authorizationIssuer, subscriptionResource } from './openai-addresses.ts';
 
 const tokenEndpoint = `${authorizationIssuer}/api/accounts/oauth/token`;
@@ -9,14 +9,14 @@ type TokenResponse = { access_token?: unknown; refresh_token?: unknown; scope?: 
 
 type Renewal = { kind: 'rotated'; credential: SubscriptionCredential } | { kind: 'invalid' } | { kind: 'uncertain' };
 
-export function subscriptionRequest(target: RequestInfo | URL, init: RequestInit = {}, signal?: AbortSignal) {
+export function subscriptionRequest(target: RequestInfo | URL, init: RequestInit = {}, signal?: AbortSignal, transport = fetch) {
   const timeout = AbortSignal.timeout(30000);
-  return fetch(target, { ...init, credentials: 'omit', cache: 'no-store', redirect: 'error',
+  return transport(target, { ...init, credentials: 'omit', cache: 'no-store', redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 }
 
-export function exchangeTokens(fields: Record<string, string>, signal?: AbortSignal) {
-  return subscriptionRequest(tokenEndpoint, { method: 'POST', body: new URLSearchParams({ ...fields, resource: subscriptionResource }) }, signal);
+export function exchangeTokens(fields: Record<string, string>, signal?: AbortSignal, transport = fetch) {
+  return subscriptionRequest(tokenEndpoint, { method: 'POST', body: new URLSearchParams({ ...fields, resource: subscriptionResource }) }, signal, transport);
 }
 
 export function parseTokens(tokens: TokenResponse, receivedAt: number, previous?: SubscriptionCredential) {
@@ -25,14 +25,14 @@ export function parseTokens(tokens: TokenResponse, receivedAt: number, previous?
       typeof lifetime !== 'number' || !Number.isFinite(lifetime) || lifetime <= 0 ||
       (previous && (typeof refresh !== 'string' || !refresh))) throw new Error('Malformed token response');
   const earliestRefreshAt = typeof earliest === 'number' ? earliest * 1000 : typeof earliest === 'string' ? Date.parse(earliest) : NaN;
-  return { access, refresh: typeof refresh === 'string' && refresh ? refresh : undefined,
+  return { access, refresh: typeof refresh === 'string' ? refresh : '',
     scope: typeof tokens.scope === 'string' ? tokens.scope.split(/\s+/).filter(Boolean) : previous?.scope ?? [],
-    expiresAt: receivedAt + lifetime * 1000, earliestRefreshAt: Number.isFinite(earliestRefreshAt) ? earliestRefreshAt : undefined };
+    expires: receivedAt + lifetime * 1000, earliestRefreshAt: Number.isFinite(earliestRefreshAt) ? earliestRefreshAt : undefined };
 }
 
-export async function renewCredential(previous: SubscriptionCredential & { refresh: string }): Promise<Renewal> {
+export async function renewCredential(previous: SubscriptionCredential, transport = fetch): Promise<Renewal> {
   try {
-    const response = await exchangeTokens({ grant_type: 'refresh_token', client_id: previous.clientId, refresh_token: previous.refresh });
+    const response = await exchangeTokens({ grant_type: 'refresh_token', client_id: previous.clientId, refresh_token: previous.refresh }, undefined, transport);
     const receivedAt = Date.now();
     if (response.ok) return { kind: 'rotated', credential: { ...previous, ...parseTokens(await response.json(), receivedAt, previous) } };
     if (response.status >= 400 && response.status < 500) {
@@ -43,7 +43,8 @@ export async function renewCredential(previous: SubscriptionCredential & { refre
   return { kind: 'uncertain' };
 }
 
-export async function revokeCredential(credential: SubscriptionCredential, uncertain: boolean, renewal?: Promise<Renewal>): Promise<RevocationResult> {
+export async function revokeCredential(credential: SubscriptionCredential, uncertain: boolean, renewal?: Promise<Renewal>,
+  transport = fetch): Promise<RevocationResult> {
   if (renewal) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<Renewal>(resolve => { timer = setTimeout(() => resolve({ kind: 'uncertain' }), 5000); });
@@ -55,7 +56,7 @@ export async function revokeCredential(credential: SubscriptionCredential, uncer
   try {
     const response = await subscriptionRequest(`${authorizationIssuer}/api/accounts/oauth/revoke`, {
       method: 'POST', body: new URLSearchParams({ token: credential.refresh, token_type_hint: 'refresh_token', client_id: credential.clientId }),
-    }, AbortSignal.timeout(10000));
+    }, AbortSignal.timeout(10000), transport);
     return response.ok && !uncertain ? 'revoked' : 'unconfirmed';
   } catch { return 'unconfirmed'; }
 }

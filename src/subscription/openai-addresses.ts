@@ -1,3 +1,5 @@
+export const subscriptionProviderId = 'openai';
+export const subscriptionApi = 'openai-responses';
 export const authorizationIssuer = 'https://auth.openai.com';
 export const subscriptionResource = 'https://api.openai.com/v1';
 export const callbackPath = '/auth/callback';
